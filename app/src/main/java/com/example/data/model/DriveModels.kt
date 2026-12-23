@@ -152,6 +152,16 @@ data class DriveImage(
         get() = mediaUrl.startsWith("content://", ignoreCase = true) ||
             mediaUrl.startsWith("file://", ignoreCase = true)
 
+    fun localFilePathOrNull(): String? {
+        val native = nativeId?.takeIf { it.startsWith("/") }
+        if (native != null) return native
+        if (mediaUrl.startsWith("file://", ignoreCase = true)) {
+            return runCatching { java.net.URI(mediaUrl).path }.getOrNull()
+                ?.takeIf { it.startsWith("/") }
+        }
+        return null
+    }
+
     val formatLabel: String
         get() {
             val ext = fileExtension?.uppercase()?.takeIf { it.isNotBlank() }

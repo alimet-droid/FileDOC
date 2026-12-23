@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.graphics.ImageDecoder
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
@@ -22,7 +23,9 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.InputStream
 import java.util.TreeMap
 import kotlin.math.abs
 
@@ -221,30 +224,68 @@ class VideoThumbnailEngine(
     private fun decodeAndScaleContentUriImage(image: DriveImage): ThumbnailState.Ready? {
         var decoded: Bitmap? = null
         return try {
+            val localFile = image.localFilePathOrNull()?.let { File(it) }?.takeIf { it.isFile }
             val uri = Uri.parse(image.mediaUrl)
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            appContext.contentResolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(stream, null, bounds)
-            } ?: return null
-            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
 
-            var sampleSize = 1
-            while (bounds.outWidth / sampleSize > TARGET_WIDTH * 2) {
-                sampleSize *= 2
+            // Prefer ImageDecoder on API 28+ (natively handles EXIF rotation, HEIC/HEIF, WEBP, PNG, JPEG, GIF)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                decoded = runCatching {
+                    val source = if (localFile != null) {
+                        ImageDecoder.createSource(localFile)
+                    } else {
+                        ImageDecoder.createSource(appContext.contentResolver, uri)
+                    }
+                    ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                        decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                        val srcW = info.size.width.coerceAtLeast(1)
+                        val srcH = info.size.height.coerceAtLeast(1)
+                        val maxSide = maxOf(srcW, srcH)
+                        if (maxSide > IMAGE_THUMB_MAX_EDGE) {
+                            val ratio = IMAGE_THUMB_MAX_EDGE.toFloat() / maxSide.toFloat()
+                            decoder.setTargetSize(
+                                (srcW * ratio).toInt().coerceAtLeast(1),
+                                (srcH * ratio).toInt().coerceAtLeast(1)
+                            )
+                        }
+                    }
+                }.getOrNull()
             }
-            val decodeOpts = BitmapFactory.Options().apply {
-                inSampleSize = sampleSize
-                inPreferredConfig = Bitmap.Config.RGB_565
-            }
-            val raw = appContext.contentResolver.openInputStream(uri)?.use { stream ->
-                BitmapFactory.decodeStream(stream, null, decodeOpts)
-            } ?: return null
-            decoded = scaleDownBitmap(raw, TARGET_WIDTH)
 
+            // Fallback to BitmapFactory (API < 28, Robolectric, or decoders that reject ImageDecoder)
+            if (decoded == null) {
+                val openStream: () -> InputStream? = {
+                    if (localFile != null) {
+                        runCatching { FileInputStream(localFile) }.getOrNull()
+                    } else {
+                        runCatching { appContext.contentResolver.openInputStream(uri) }.getOrNull()
+                    }
+                }
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                val boundsStream = openStream() ?: return null
+                boundsStream.use { stream ->
+                    BitmapFactory.decodeStream(stream, null, bounds)
+                }
+                if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+
+                var sampleSize = 1
+                val maxOrigSide = maxOf(bounds.outWidth, bounds.outHeight)
+                while (maxOrigSide / sampleSize > IMAGE_THUMB_MAX_EDGE * 2) {
+                    sampleSize *= 2
+                }
+                val decodeOpts = BitmapFactory.Options().apply {
+                    inSampleSize = sampleSize
+                }
+                val raw = openStream()?.use { stream ->
+                    BitmapFactory.decodeStream(stream, null, decodeOpts)
+                } ?: return null
+                decoded = scaleDownMaxEdge(raw, IMAGE_THUMB_MAX_EDGE)
+            }
+
+            val bitmapToSave = decoded ?: return null
             val targetFile = safeCacheFile("thumb_${image.id}_d.jpg") ?: return null
             val tempFile = safeCacheFile("thumb_${image.id}_d.tmp") ?: return null
             FileOutputStream(tempFile).use { out ->
-                decoded!!.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)
+                bitmapToSave.compress(Bitmap.CompressFormat.JPEG, IMAGE_JPEG_QUALITY, out)
             }
             if (!tempFile.renameTo(targetFile)) {
                 tempFile.copyTo(targetFile, overwrite = true)
@@ -278,20 +319,20 @@ class VideoThumbnailEngine(
                 if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
 
                 var sampleSize = 1
-                while (bounds.outWidth / sampleSize > TARGET_WIDTH * 2) {
+                val maxOrigSide = maxOf(bounds.outWidth, bounds.outHeight)
+                while (maxOrigSide / sampleSize > IMAGE_THUMB_MAX_EDGE * 2) {
                     sampleSize *= 2
                 }
                 val decodeOpts = BitmapFactory.Options().apply {
                     inSampleSize = sampleSize
-                    inPreferredConfig = Bitmap.Config.RGB_565
                 }
                 val raw = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts) ?: return null
-                decoded = scaleDownBitmap(raw, TARGET_WIDTH)
+                decoded = scaleDownMaxEdge(raw, IMAGE_THUMB_MAX_EDGE)
 
                 val targetFile = safeCacheFile("thumb_${image.id}_d.jpg") ?: return null
                 val tempFile = safeCacheFile("thumb_${image.id}_d.tmp") ?: return null
                 FileOutputStream(tempFile).use { out ->
-                    decoded!!.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)
+                    decoded!!.compress(Bitmap.CompressFormat.JPEG, IMAGE_JPEG_QUALITY, out)
                 }
                 if (!tempFile.renameTo(targetFile)) {
                     tempFile.copyTo(targetFile, overwrite = true)
@@ -425,6 +466,8 @@ class VideoThumbnailEngine(
         private const val TARGET_WIDTH = 240
         private const val TARGET_HEIGHT = 135
         private const val JPEG_QUALITY = 60
+        private const val IMAGE_THUMB_MAX_EDGE = 360
+        private const val IMAGE_JPEG_QUALITY = 78
         private val SAFE_ID_REGEX = Regex("^[a-zA-Z0-9_-]{4,128}$")
 
         internal fun retrieveScaledFrame(
@@ -452,6 +495,19 @@ class VideoThumbnailEngine(
             val ratio = maxWidth.toFloat() / source.width.toFloat()
             val newHeight = (source.height * ratio).toInt().coerceAtLeast(1)
             val scaled = Bitmap.createScaledBitmap(source, maxWidth, newHeight, true)
+            if (scaled != source) {
+                source.recycle()
+            }
+            return scaled
+        }
+
+        internal fun scaleDownMaxEdge(source: Bitmap, maxEdge: Int): Bitmap {
+            val maxSide = maxOf(source.width, source.height)
+            if (maxSide <= maxEdge) return source
+            val ratio = maxEdge.toFloat() / maxSide.toFloat()
+            val newW = (source.width * ratio).toInt().coerceAtLeast(1)
+            val newH = (source.height * ratio).toInt().coerceAtLeast(1)
+            val scaled = Bitmap.createScaledBitmap(source, newW, newH, true)
             if (scaled != source) {
                 source.recycle()
             }

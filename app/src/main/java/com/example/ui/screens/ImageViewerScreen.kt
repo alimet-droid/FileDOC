@@ -679,9 +679,12 @@ private fun ZoomablePhotoPage(
                 )
             }
         } else {
+            val imageData: Any = remember(image.id, image.nativeId, image.customMediaUrl) {
+                image.localFilePathOrNull()?.let { File(it) }?.takeIf { it.isFile } ?: image.mediaUrl
+            }
             SubcomposeAsyncImage(
                 model = ImageRequest.Builder(context)
-                    .data(image.mediaUrl)
+                    .data(imageData)
                     .crossfade(true)
                     .build(),
                 imageLoader = authImageLoader,

@@ -828,6 +828,12 @@ class LocalDeviceStorageClient(
             val listing = listDirectory(folderPath, SortOrder.MODIFIED_DESC, showHidden = false)
             listing.videos.firstOrNull()?.let { return@withContext FolderCoverMedia.Video(it) }
             listing.images.firstOrNull()?.let { return@withContext FolderCoverMedia.Image(it) }
+            for (sub in listing.folders.take(4)) {
+                if (sub.isEncryptedVault) continue
+                val subListing = listDirectory(sub.id, SortOrder.MODIFIED_DESC, showHidden = false)
+                subListing.videos.firstOrNull()?.let { return@withContext FolderCoverMedia.Video(it) }
+                subListing.images.firstOrNull()?.let { return@withContext FolderCoverMedia.Image(it) }
+            }
             null
         }.getOrNull()
     }

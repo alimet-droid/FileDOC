@@ -69,6 +69,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
 import com.example.R
 import com.example.data.model.DriveFolder
@@ -696,9 +697,14 @@ fun DriveImageGridCard(
     val context = LocalContext.current
     val cornerRadius = if (compact) 12.dp else 16.dp
     var showMenu by remember { mutableStateOf(false) }
+    val directLocalFile = remember(image.id, image.nativeId, image.customMediaUrl) {
+        image.localFilePathOrNull()?.let { File(it) }?.takeIf { it.isFile }
+    }
 
-    LaunchedEffect(image.id) {
-        onRequestThumbnail(image)
+    LaunchedEffect(image.id, directLocalFile, thumbnailState is ThumbnailState.Idle) {
+        if (directLocalFile == null && thumbnailState is ThumbnailState.Idle) {
+            onRequestThumbnail(image)
+        }
     }
 
     Surface(
@@ -725,28 +731,55 @@ fun DriveImageGridCard(
                     .background(ObsidianSurfaceElevated),
                 contentAlignment = Alignment.Center
             ) {
-                when (thumbnailState) {
-                    is ThumbnailState.Ready -> {
-                        AsyncImage(
-                            model = ImageRequest.Builder(context)
-                                .data(File(thumbnailState.localFilePath))
-                                .crossfade(true)
-                                .build(),
-                            contentDescription = image.name,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-                    ThumbnailState.Loading, ThumbnailState.Idle -> {
-                        ThumbnailShimmerPlaceholder(isLoading = false, compact = true)
-                    }
-                    ThumbnailState.Failed -> {
-                        Icon(
-                            imageVector = Icons.Rounded.Image,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.outline,
-                            modifier = Modifier.size(if (compact) 24.dp else 32.dp)
-                        )
+                if (directLocalFile != null) {
+                    SubcomposeAsyncImage(
+                        model = ImageRequest.Builder(context)
+                            .data(directLocalFile)
+                            .size(360)
+                            .crossfade(true)
+                            .build(),
+                        contentDescription = image.name,
+                        contentScale = ContentScale.Crop,
+                        loading = {
+                            ThumbnailShimmerPlaceholder(isLoading = true, compact = true)
+                        },
+                        error = {
+                            Icon(
+                                imageVector = Icons.Rounded.Image,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.outline,
+                                modifier = Modifier.size(if (compact) 24.dp else 32.dp)
+                            )
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    when (thumbnailState) {
+                        is ThumbnailState.Ready -> {
+                            AsyncImage(
+                                model = ImageRequest.Builder(context)
+                                    .data(File(thumbnailState.localFilePath))
+                                    .crossfade(true)
+                                    .build(),
+                                contentDescription = image.name,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                        ThumbnailState.Loading, ThumbnailState.Idle -> {
+                            ThumbnailShimmerPlaceholder(
+                                isLoading = thumbnailState is ThumbnailState.Loading,
+                                compact = true
+                            )
+                        }
+                        ThumbnailState.Failed -> {
+                            Icon(
+                                imageVector = Icons.Rounded.Image,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.outline,
+                                modifier = Modifier.size(if (compact) 24.dp else 32.dp)
+                            )
+                        }
                     }
                 }
 
@@ -872,9 +905,14 @@ fun DriveImageListRow(
 ) {
     val context = LocalContext.current
     var showMenu by remember { mutableStateOf(false) }
+    val directLocalFile = remember(image.id, image.nativeId, image.customMediaUrl) {
+        image.localFilePathOrNull()?.let { File(it) }?.takeIf { it.isFile }
+    }
 
-    LaunchedEffect(image.id) {
-        onRequestThumbnail(image)
+    LaunchedEffect(image.id, directLocalFile, thumbnailState is ThumbnailState.Idle) {
+        if (directLocalFile == null && thumbnailState is ThumbnailState.Idle) {
+            onRequestThumbnail(image)
+        }
     }
 
     val isPhone = LocalIsCompactPhone.current
@@ -915,25 +953,49 @@ fun DriveImageListRow(
                     .background(ObsidianSurfaceElevated),
                 contentAlignment = Alignment.Center
             ) {
-                when (thumbnailState) {
-                    is ThumbnailState.Ready -> {
-                        AsyncImage(
-                            model = ImageRequest.Builder(context)
-                                .data(File(thumbnailState.localFilePath))
-                                .crossfade(true)
-                                .build(),
-                            contentDescription = image.name,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-                    else -> {
-                        Icon(
-                            imageVector = Icons.Rounded.Image,
-                            contentDescription = null,
-                            tint = CloudCyan.copy(alpha = 0.6f),
-                            modifier = Modifier.size(24.dp)
-                        )
+                if (directLocalFile != null) {
+                    SubcomposeAsyncImage(
+                        model = ImageRequest.Builder(context)
+                            .data(directLocalFile)
+                            .size(240)
+                            .crossfade(true)
+                            .build(),
+                        contentDescription = image.name,
+                        contentScale = ContentScale.Crop,
+                        loading = {
+                            ThumbnailShimmerPlaceholder(isLoading = true, compact = true)
+                        },
+                        error = {
+                            Icon(
+                                imageVector = Icons.Rounded.Image,
+                                contentDescription = null,
+                                tint = CloudCyan.copy(alpha = 0.6f),
+                                modifier = Modifier.size(24.dp)
+                            )
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    when (thumbnailState) {
+                        is ThumbnailState.Ready -> {
+                            AsyncImage(
+                                model = ImageRequest.Builder(context)
+                                    .data(File(thumbnailState.localFilePath))
+                                    .crossfade(true)
+                                    .build(),
+                                contentDescription = image.name,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                        else -> {
+                            Icon(
+                                imageVector = Icons.Rounded.Image,
+                                contentDescription = null,
+                                tint = CloudCyan.copy(alpha = 0.6f),
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
                     }
                 }
             }
