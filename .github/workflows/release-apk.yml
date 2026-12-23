@@ -1,0 +1,214 @@
+name: Build & Publish APK Release
+
+on:
+  push:
+    branches:
+      - main
+      - master
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Release etiketi (boş bırakılırsa app/build.gradle.kts versionName kullanılır, örn. v25.0)'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: apk-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-release-apk:
+    name: Build Signed APK & Publish Release
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Accept Android SDK licenses
+        run: |
+          if [ -n "${ANDROID_HOME:-}" ] && [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          fi
+
+      - name: Prepare Release Keystore
+        id: keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          SECRET_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          SECRET_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          KEYSTORE_FILE="${RUNNER_TEMP}/release-keystore.jks"
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$SECRET_STORE_PASSWORD" ] && [ -n "$SECRET_KEY_PASSWORD" ]; then
+            echo "Using configured GitHub Secrets release keystore."
+            echo "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_FILE"
+            echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
+            echo "STORE_PASSWORD=$SECRET_STORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=$SECRET_KEY_PASSWORD" >> "$GITHUB_ENV"
+            echo "signing_mode=custom" >> "$GITHUB_OUTPUT"
+          else
+            echo "No custom keystore secrets configured; generating temporary CI release keystore."
+            TEMP_PASS="$(openssl rand -hex 16)"
+            echo "::add-mask::$TEMP_PASS"
+            keytool -genkeypair \
+              -v \
+              -keystore "$KEYSTORE_FILE" \
+              -storetype PKCS12 \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -alias upload \
+              -storepass "$TEMP_PASS" \
+              -keypass "$TEMP_PASS" \
+              -dname "CN=DriveDoc, OU=Mobile, O=DriveDoc, L=Istanbul, ST=Istanbul, C=TR"
+            echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
+            echo "STORE_PASSWORD=$TEMP_PASS" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=$TEMP_PASS" >> "$GITHUB_ENV"
+            echo "signing_mode=temporary" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build Release APK
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleRelease --no-daemon --stacktrace
+
+      - name: Package APK & Generate Release Notes
+        id: package
+        env:
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+          SIGNING_MODE: ${{ steps.keystore.outputs.signing_mode }}
+        run: |
+          APK_SRC="$(find app/build/outputs/apk/release -maxdepth 2 -name '*.apk' | head -n 1)"
+          if [ -z "$APK_SRC" ] || [ ! -f "$APK_SRC" ]; then
+            echo "Release APK not found in app/build/outputs/apk/release" >&2
+            exit 1
+          fi
+
+          VERSION_NAME="$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' app/build.gradle.kts | head -n 1)"
+          VERSION_NAME="${VERSION_NAME:-1.0}"
+
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            TAG="${GITHUB_REF_NAME}"
+          elif [ -n "$INPUT_RELEASE_TAG" ]; then
+            TAG="$INPUT_RELEASE_TAG"
+          else
+            TAG="v${VERSION_NAME}"
+          fi
+
+          mkdir -p dist
+          cp "$APK_SRC" "dist/DriveDoc.apk"
+          cp "$APK_SRC" "dist/DriveDoc-${TAG}.apk"
+
+          (cd dist && sha256sum "DriveDoc.apk" "DriveDoc-${TAG}.apk" > "DriveDoc-${TAG}.sha256.txt")
+
+          APK_SIZE="$(du -h dist/DriveDoc.apk | awk '{print $1}')"
+          SHA256="$(sha256sum dist/DriveDoc.apk | awk '{print $1}')"
+          DIRECT_URL="https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/DriveDoc.apk"
+          TAG_URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/DriveDoc.apk"
+          RELEASE_PAGE="https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG}"
+
+          SIGNING_NOTE=""
+          if [ "$SIGNING_MODE" = "temporary" ]; then
+            SIGNING_NOTE="> **Not:** Bu APK geçici CI imza anahtarıyla imzalandı. Gelecek sürümlerde kaldırmadan güncelleme yapabilmek için README dosyasındaki GitHub Secrets adımını izleyebilirsiniz."
+          fi
+
+          cat <<EOF > dist/release-notes.md
+          ## DriveDoc (${TAG}) - Android APK
+
+          ### Direkt APK İndirme Linki
+          - **Her zaman en güncel sürüm (Sabit Link):** [DriveDoc.apk İndir](${DIRECT_URL})
+          - **Bu sürüm (${TAG}):** [DriveDoc-${TAG}.apk İndir](${TAG_URL})
+
+          ### Dosya Bilgileri
+          - **Sürüm:** \`${VERSION_NAME}\` (\`${TAG}\`)
+          - **Boyut:** \`${APK_SIZE}\`
+          - **SHA-256:** \`${SHA256}\`
+
+          ### Android Kurulum Adımları
+          1. Yukarıdaki **DriveDoc.apk İndir** bağlantısına dokunun.
+          2. İndirilen \`DriveDoc.apk\` dosyasını açın.
+          3. Gerekirse tarayıcı/dosya yöneticisi için **Bilinmeyen uygulamalara izin ver** seçeneğini onaylayıp **Yükle**'ye dokunun.
+
+          ${SIGNING_NOTE}
+          EOF
+
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version_name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "apk_size=${APK_SIZE}" >> "$GITHUB_OUTPUT"
+          echo "sha256=${SHA256}" >> "$GITHUB_OUTPUT"
+          echo "direct_url=${DIRECT_URL}" >> "$GITHUB_OUTPUT"
+          echo "release_page=${RELEASE_PAGE}" >> "$GITHUB_OUTPUT"
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.package.outputs.tag }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" \
+              "dist/DriveDoc.apk" \
+              "dist/DriveDoc-${TAG}.apk" \
+              "dist/DriveDoc-${TAG}.sha256.txt" \
+              --clobber
+            gh release edit "$TAG" \
+              --title "DriveDoc ${TAG}" \
+              --notes-file dist/release-notes.md \
+              --latest
+          else
+            gh release create "$TAG" \
+              "dist/DriveDoc.apk" \
+              "dist/DriveDoc-${TAG}.apk" \
+              "dist/DriveDoc-${TAG}.sha256.txt" \
+              --target "${GITHUB_SHA}" \
+              --title "DriveDoc ${TAG}" \
+              --notes-file dist/release-notes.md \
+              --latest
+          fi
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DriveDoc-${{ steps.package.outputs.tag }}-apk
+          path: |
+            dist/DriveDoc.apk
+            dist/DriveDoc-${{ steps.package.outputs.tag }}.apk
+            dist/DriveDoc-${{ steps.package.outputs.tag }}.sha256.txt
+          retention-days: 30
+
+      - name: Write Shareable Link Summary
+        env:
+          TAG: ${{ steps.package.outputs.tag }}
+          APK_SIZE: ${{ steps.package.outputs.apk_size }}
+          SHA256: ${{ steps.package.outputs.sha256 }}
+          DIRECT_URL: ${{ steps.package.outputs.direct_url }}
+          RELEASE_PAGE: ${{ steps.package.outputs.release_page }}
+        run: |
+          {
+            echo "## DriveDoc APK Hazır (${TAG})"
+            echo ""
+            echo "### Başkalarıyla Paylaşabileceğiniz Direkt İndirme Linki"
+            echo "\`\`\`text"
+            echo "${DIRECT_URL}"
+            echo "\`\`\`"
+            echo ""
+            echo "- **Direkt APK İndir:** [${DIRECT_URL}](${DIRECT_URL})"
+            echo "- **GitHub Release Sayfası:** [${RELEASE_PAGE}](${RELEASE_PAGE})"
+            echo "- **Boyut:** \`${APK_SIZE}\`"
+            echo "- **SHA-256:** \`${SHA256}\`"
+            echo ""
+            echo "> **Önemli:** Bağlantının GitHub hesabı olmayan kişilerce de indirilebilmesi için deponun **Public (Herkese Açık)** olması gerekir."
+          } >> "$GITHUB_STEP_SUMMARY"
