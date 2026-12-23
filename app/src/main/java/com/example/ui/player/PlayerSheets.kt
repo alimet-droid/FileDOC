@@ -615,7 +615,6 @@ private fun SelectableTrackRow(
 @Composable
 fun VideoShareSheetContent(
     video: DriveVideo,
-    onShareDriveLink: () -> Unit,
     onShareStreamToApp: () -> Unit,
     onOpenExternalCastPlayer: () -> Unit,
     onOpenDeviceCastSettings: () -> Unit
@@ -678,15 +677,6 @@ fun VideoShareSheetContent(
             accent = CloudCyan,
             onClick = onShareStreamToApp,
             testTag = "share_video_stream"
-        )
-
-        ShareActionCard(
-            title = stringResource(R.string.player_share_drive_link_title),
-            subtitle = stringResource(R.string.player_share_drive_link_desc),
-            icon = Icons.Rounded.Link,
-            accent = BoneWhite,
-            onClick = onShareDriveLink,
-            testTag = "share_drive_link"
         )
 
         ShareActionCard(

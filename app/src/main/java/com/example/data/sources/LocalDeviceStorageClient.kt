@@ -449,6 +449,139 @@ class LocalDeviceStorageClient(
         )
     }
 
+    /**
+     * Scans internal storage (or a given local root) recursively for all video files,
+     * skipping Android system/cache folders and encrypted vaults.
+     */
+    suspend fun listAllVideos(
+        directoryPath: String = rootPath,
+        sortOrder: SortOrder,
+        showHidden: Boolean = false,
+        sourceId: String = MediaSourceConfig.LOCAL_DEVICE_ID,
+        maxResults: Int = 2000
+    ): FolderListingResult = scanMediaRecursive(
+        directoryPath = directoryPath,
+        includeVideos = true,
+        includeImages = false,
+        sortOrder = sortOrder,
+        showHidden = showHidden,
+        sourceId = sourceId,
+        maxResults = maxResults
+    )
+
+    /**
+     * Scans internal storage (or a given local root) recursively for all image files,
+     * skipping Android system/cache folders, thumbnail caches, and encrypted vaults.
+     */
+    suspend fun listAllImages(
+        directoryPath: String = rootPath,
+        sortOrder: SortOrder,
+        showHidden: Boolean = false,
+        sourceId: String = MediaSourceConfig.LOCAL_DEVICE_ID,
+        maxResults: Int = 2000
+    ): FolderListingResult = scanMediaRecursive(
+        directoryPath = directoryPath,
+        includeVideos = false,
+        includeImages = true,
+        sortOrder = sortOrder,
+        showHidden = showHidden,
+        sourceId = sourceId,
+        maxResults = maxResults
+    )
+
+    private suspend fun scanMediaRecursive(
+        directoryPath: String,
+        includeVideos: Boolean,
+        includeImages: Boolean,
+        sortOrder: SortOrder,
+        showHidden: Boolean,
+        sourceId: String,
+        maxResults: Int
+    ): FolderListingResult = withContext(Dispatchers.IO) {
+        val root = resolveSafeDir(directoryPath)
+        if (!root.exists() || !root.isDirectory) {
+            return@withContext FolderListingResult(emptyList(), emptyList(), emptyList(), emptyList(), null)
+        }
+
+        val videos = mutableListOf<DriveVideo>()
+        val images = mutableListOf<DriveImage>()
+        val queue = ArrayDeque<Pair<File, Int>>()
+        queue.add(root to 0)
+
+        while (queue.isNotEmpty() && (videos.size + images.size) < maxResults) {
+            val (current, depth) = queue.removeFirst()
+            if (depth > 8) continue
+            val children = current.listFiles() ?: continue
+            for (file in children) {
+                if ((videos.size + images.size) >= maxResults) break
+                val name = file.name
+                if (!showHidden && name.startsWith(".")) continue
+                if (file.isDirectory) {
+                    val lower = name.lowercase(Locale.ROOT)
+                    if (lower == "android" || lower == ".thumbnails" || lower == ".trash" || lower == "thumbnails") {
+                        continue
+                    }
+                    val isVault = File(file, VAULT_MANIFEST_FILE_NAME).isFile
+                    if (!isVault) {
+                        queue.add(file to (depth + 1))
+                    }
+                } else {
+                    val mime = MediaFileClassifier.guessMimeType(name, "application/octet-stream")
+                    if (includeVideos && MediaFileClassifier.isVideo(name, mime)) {
+                        val absPath = file.absolutePath
+                        videos.add(
+                            DriveVideo(
+                                id = MediaFileClassifier.safeStableId("loc", absPath),
+                                name = name,
+                                mimeType = MediaFileClassifier.guessMimeType(name, "video/mp4"),
+                                sizeBytes = file.length().coerceAtLeast(0L),
+                                modifiedTime = formatTimestamp(file.lastModified()),
+                                driveThumbnailLink = null,
+                                hasDriveThumbnail = false,
+                                width = null,
+                                height = null,
+                                durationMillis = null,
+                                fileExtension = MediaFileClassifier.extensionOf(name).ifBlank { null },
+                                parentFolderId = current.absolutePath,
+                                customStreamUrl = Uri.fromFile(file).toString(),
+                                sourceId = sourceId,
+                                nativeId = absPath
+                            )
+                        )
+                    } else if (includeImages && MediaFileClassifier.isImage(name, mime)) {
+                        val absPath = file.absolutePath
+                        images.add(
+                            DriveImage(
+                                id = MediaFileClassifier.safeStableId("loc", absPath),
+                                name = name,
+                                mimeType = MediaFileClassifier.guessMimeType(name, "image/jpeg"),
+                                sizeBytes = file.length().coerceAtLeast(0L),
+                                modifiedTime = formatTimestamp(file.lastModified()),
+                                driveThumbnailLink = null,
+                                hasDriveThumbnail = false,
+                                width = null,
+                                height = null,
+                                fileExtension = MediaFileClassifier.extensionOf(name).ifBlank { null },
+                                customMediaUrl = Uri.fromFile(file).toString(),
+                                sourceId = sourceId,
+                                nativeId = absPath,
+                                parentFolderId = current.absolutePath
+                            )
+                        )
+                    }
+                }
+            }
+        }
+
+        FolderListingResult(
+            folders = emptyList(),
+            videos = WebDavHttpClient.sortVideos(videos, sortOrder),
+            images = WebDavHttpClient.sortImages(images, sortOrder),
+            documents = emptyList(),
+            nextPageToken = null
+        )
+    }
+
     suspend fun createFolder(parentPath: String, folderName: String): File = withContext(Dispatchers.IO) {
         val cleanName = sanitizeName(folderName)
         val parent = resolveSafeDir(parentPath)

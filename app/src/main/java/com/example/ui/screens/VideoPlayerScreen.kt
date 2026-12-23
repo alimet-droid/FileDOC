@@ -189,7 +189,6 @@ fun VideoPlayerScreen(
     onLoadDriveSubtitles: suspend (DriveVideo) -> List<DriveSubtitle>,
     onOpenInExternalPlayer: (DriveVideo) -> Unit,
     onShareVideoStream: (DriveVideo) -> Unit,
-    onShareDriveLink: (DriveVideo) -> Unit,
     onOpenCastSettings: () -> Unit,
     onRequestThumbnail: (DriveVideo) -> Unit,
     onSelectQueueIndex: (Int) -> Unit,
@@ -1780,10 +1779,6 @@ fun VideoPlayerScreen(
         ) {
             VideoShareSheetContent(
                 video = currentVideo,
-                onShareDriveLink = {
-                    showShareSheet = false
-                    onShareDriveLink(currentVideo)
-                },
                 onShareStreamToApp = {
                     showShareSheet = false
                     exoPlayer.pause()

@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.drivecine.inagak"
     minSdk = 24
     targetSdk = 37
-    versionCode = 25
-    versionName = "25.0"
+    versionCode = 26
+    versionName = "26.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

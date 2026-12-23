@@ -1,6 +1,6 @@
 # DriveDoc
 
-Google Drive, WebDAV, NAS/SMB, Dahili Depolama ve şifreli USB diskler için Android dosya yöneticisi, döküman düzenleyici ve medya oynatıcı.
+Dahili Depolama, WebDAV, NAS/SMB ve şifreli USB diskler için Android dosya yöneticisi, döküman düzenleyici ve medya oynatıcı.
 
 ## APK İndirme Linkini Oluşturma ve Paylaşma (GitHub Releases)
 
@@ -11,7 +11,7 @@ Bu depo, kod GitHub'a gönderildiği anda otomatik olarak imzalı Android APK do
 - Başkalarının giriş yapmadan APK indirebilmesi için deponun **Public (Herkese Açık)** olduğundan emin olun.
 
 ### 2. Otomatik APK Derlemesini Bekleyin
-- `main` (veya `master`) dalına her gönderimde ya da `v*` etiketi (ör. `v25.0`) eklendiğinde **Build & Publish APK Release** iş akışı otomatik olarak çalışır.
+- `main` (veya `master`) dalına her gönderimde ya da `v*` etiketi (ör. `v26.0`) eklendiğinde **Build & Publish APK Release** iş akışı otomatik olarak çalışır.
 - İsterseniz GitHub'da **Actions → Build & Publish APK Release → Run workflow** düğmesiyle de elle tetikleyebilirsiniz.
 
 ### 3. Paylaşılabilir Direkt İndirme Linkiniz

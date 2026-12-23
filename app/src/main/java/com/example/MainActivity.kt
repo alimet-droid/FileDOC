@@ -13,13 +13,11 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.fragment.app.FragmentActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -32,6 +30,7 @@ import com.example.data.sources.LocalDeviceStorageClient
 import com.example.data.sources.UsbStorageClient
 import com.example.data.model.BrowserTab
 import com.example.data.model.DriveDocument
+import com.example.data.model.DriveUser
 import com.example.data.model.DriveVideo
 import com.example.ui.screens.ArchiveViewerScreen
 import com.example.ui.screens.BrowserScreen
@@ -40,7 +39,6 @@ import com.example.ui.screens.EncryptedVaultScreen
 import com.example.ui.screens.ImageViewerScreen
 import com.example.ui.screens.InAppFolderPickerDialog
 import com.example.ui.screens.MoveToVaultPickerDialog
-import com.example.ui.screens.SignInScreen
 import com.example.ui.screens.UnlockVaultPasswordDialog
 import com.example.ui.screens.VideoPlayerScreen
 import com.example.ui.theme.DriveCineTheme
@@ -74,9 +72,6 @@ private fun DriveCineApp(
     val scope = rememberCoroutineScope()
 
     val authState by viewModel.authState.collectAsStateWithLifecycle()
-    val pendingConsent by viewModel.pendingConsentResult.collectAsStateWithLifecycle()
-    val isAuthorizingDrive by viewModel.isAuthorizingDrive.collectAsStateWithLifecycle()
-    val driveAuthError by viewModel.driveAuthError.collectAsStateWithLifecycle()
     val browserState by viewModel.browserState.collectAsStateWithLifecycle()
     val thumbnailStates by viewModel.thumbnailStates.collectAsStateWithLifecycle()
     val folderCoverStates by viewModel.folderCoverStates.collectAsStateWithLifecycle()
@@ -262,23 +257,6 @@ private fun DriveCineApp(
         }
     }
 
-    fun shareDriveLink(video: DriveVideo) {
-        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-            type = "text/plain"
-            putExtra(Intent.EXTRA_SUBJECT, video.name)
-            putExtra(Intent.EXTRA_TEXT, "${video.name}\n${video.shareUrl}")
-        }
-        runCatching {
-            val chooser = Intent.createChooser(
-                shareIntent,
-                context.getString(R.string.player_share_drive_link_title)
-            ).apply {
-                if (activity == null) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            (activity ?: context).startActivity(chooser)
-        }
-    }
-
     fun openDeviceCastSettings() {
         val host = activity ?: context
         val castIntent = Intent(Settings.ACTION_CAST_SETTINGS).apply {
@@ -297,12 +275,6 @@ private fun DriveCineApp(
                 )
             }
         }
-    }
-
-    val consentLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartIntentSenderForResult()
-    ) { result ->
-        viewModel.onAuthorizationIntentResult(activity, result.resultCode, result.data)
     }
 
     val importFilesLauncher = rememberLauncherForActivityResult(
@@ -363,44 +335,17 @@ private fun DriveCineApp(
         }
     }
 
-    LaunchedEffect(pendingConsent) {
-        val consent = pendingConsent ?: return@LaunchedEffect
-        val pendingIntent = consent.pendingIntent
-        viewModel.consumePendingConsent()
-        if (pendingIntent != null) {
-            consentLauncher.launch(
-                IntentSenderRequest.Builder(pendingIntent.intentSender).build()
-            )
-        }
-    }
-
-    when (val currentAuth = authState) {
-        is AuthUiState.SignedOut, AuthUiState.Authorizing -> {
-            SignInScreen(
-                isAuthorizing = currentAuth is AuthUiState.Authorizing,
-                errorMessage = (currentAuth as? AuthUiState.SignedOut)?.errorMessage,
-                actionUrl = (currentAuth as? AuthUiState.SignedOut)?.actionUrl,
-                onConnectGoogleDrive = {
-                    if (activity != null) {
-                        viewModel.startGoogleDriveSignIn(activity)
-                    }
-                },
-                onOpenExternalSources = {
-                    viewModel.enterWithExternalSourcesOnly()
-                },
-                onManualTokenSubmit = { token ->
-                    viewModel.signInWithManualToken(token)
-                }
-            )
-        }
-
-        is AuthUiState.SignedIn -> {
-            val activeVideoSession = playerSession
-            val activePhotoSession = imageSession
-            val activeDocSession = documentSession
-            val activeVault = vaultSession
-            val activeArchive = archiveSession
-            when {
+    val currentUser = (authState as? AuthUiState.SignedIn)?.user ?: DriveUser(
+        displayName = "Dahili Depolama",
+        emailAddress = "",
+        photoLink = null
+    )
+    val activeVideoSession = playerSession
+    val activePhotoSession = imageSession
+    val activeDocSession = documentSession
+    val activeVault = vaultSession
+    val activeArchive = archiveSession
+    when {
                 activeDocSession != null -> {
                     DocumentViewerEditorScreen(
                         session = activeDocSession,
@@ -431,7 +376,6 @@ private fun DriveCineApp(
                             }
                         },
                         onShareVideoStream = { video -> shareVideoStream(video) },
-                        onShareDriveLink = { video -> shareDriveLink(video) },
                         onOpenCastSettings = { openDeviceCastSettings() },
                         onRequestThumbnail = { video -> viewModel.ensureThumbnail(video) },
                         onSelectQueueIndex = { idx -> viewModel.selectQueueIndex(idx) },
@@ -511,23 +455,24 @@ private fun DriveCineApp(
                 }
 
                 else -> {
-                    val canReturnFromSources = browserState.activeTab == BrowserTab.SOURCES
+                    val canReturnToFolders = browserState.activeTab != BrowserTab.FOLDERS
                     BackHandler(
                         enabled = isSelectionMode ||
                             browserState.isSearchActive ||
                             browserState.breadcrumbs.size > 1 ||
-                            canReturnFromSources
+                            canReturnToFolders
                     ) {
                         when {
                             isSelectionMode -> viewModel.clearSelection()
-                            browserState.activeTab == BrowserTab.SOURCES -> viewModel.selectTab(BrowserTab.FOLDERS)
+                            browserState.isSearchActive -> viewModel.toggleSearch(false)
+                            browserState.activeTab != BrowserTab.FOLDERS -> viewModel.selectTab(BrowserTab.FOLDERS)
                             else -> viewModel.navigateUpFolder()
                         }
                     }
 
                     BrowserScreen(
-                        user = currentAuth.user,
-                        isGoogleDriveConnected = currentAuth.isGoogleDriveConnected,
+                        user = currentUser,
+                        isGoogleDriveConnected = false,
                         browserState = browserState,
                         thumbnailStates = thumbnailStates,
                         folderCoverStates = folderCoverStates,
@@ -582,15 +527,11 @@ private fun DriveCineApp(
                         onSetVideoThumbnailSeconds = { sec -> viewModel.setVideoThumbnailSeconds(sec) },
                         getSavedScrollPosition = { key -> viewModel.getSavedScrollPosition(key) },
                         onSaveScrollPosition = { key, idx, off -> viewModel.saveScrollPosition(key, idx, off) },
-                        isAuthorizingDrive = isAuthorizingDrive,
-                        driveAuthError = driveAuthError,
-                        onConnectGoogleDrive = {
-                            if (activity != null) {
-                                viewModel.startGoogleDriveSignIn(activity)
-                            }
-                        },
-                        onDismissDriveAuthError = { viewModel.dismissDriveAuthError() },
-                        onManualDriveTokenSubmit = { token -> viewModel.signInWithManualToken(token) },
+                        isAuthorizingDrive = false,
+                        driveAuthError = null,
+                        onConnectGoogleDrive = {},
+                        onDismissDriveAuthError = {},
+                        onManualDriveTokenSubmit = {},
                         onSelectSource = { sourceId -> viewModel.selectSource(sourceId) },
                         onSaveSource = { cfg -> viewModel.saveExternalSource(cfg) },
                         onDeleteSource = { sourceId -> viewModel.deleteExternalSource(sourceId) },
@@ -714,8 +655,6 @@ private fun DriveCineApp(
                     onDismiss = { viewModel.dismissInAppPicker() }
                 )
             }
-        }
-    }
 }
 
 private tailrec fun Context?.findActivity(): Activity? = when (this) {

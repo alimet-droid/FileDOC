@@ -112,4 +112,34 @@ class LocalDeviceStorageClientTest {
             assertTrue(expected.message.orEmpty().isNotBlank())
         }
     }
+
+    @Test
+    fun `lists local videos and images recursively while skipping hidden and vault folders`() = runBlocking {
+        val root = client.rootPath
+        val dcim = client.createFolder(root, "DCIM")
+        val camera = client.createFolder(dcim.absolutePath, "Camera")
+        val movies = client.createFolder(root, "Movies")
+        val vaultDir = client.createFolder(root, "GizliKasa")
+        File(vaultDir, LocalDeviceStorageClient.VAULT_MANIFEST_FILE_NAME).writeText("{}")
+
+        File(camera, "tatil.jpg").writeBytes(byteArrayOf(1, 2, 3))
+        File(camera, "sahil.png").writeBytes(byteArrayOf(4, 5, 6))
+        File(camera, ".gizli.jpg").writeBytes(byteArrayOf(7, 8, 9))
+        File(movies, "klip.mp4").writeBytes(byteArrayOf(10, 11, 12))
+        File(movies, ".hidden.mp4").writeBytes(byteArrayOf(13, 14, 15))
+        File(vaultDir, "kasa_resim.jpg").writeBytes(byteArrayOf(16, 17, 18))
+        File(vaultDir, "kasa_video.mp4").writeBytes(byteArrayOf(19, 20, 21))
+
+        val videos = client.listAllVideos(root, SortOrder.NAME_ASC, showHidden = false)
+        assertEquals(listOf("klip.mp4"), videos.videos.map { it.name })
+        assertTrue(videos.images.isEmpty())
+
+        val images = client.listAllImages(root, SortOrder.NAME_ASC, showHidden = false)
+        assertEquals(listOf("sahil.png", "tatil.jpg"), images.images.map { it.name })
+        assertTrue(images.videos.isEmpty())
+
+        val allImagesWithHidden = client.listAllImages(root, SortOrder.NAME_ASC, showHidden = true)
+        assertTrue(allImagesWithHidden.images.any { it.name == ".gizli.jpg" })
+        assertFalse(allImagesWithHidden.images.any { it.name == "kasa_resim.jpg" })
+    }
 }

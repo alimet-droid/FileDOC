@@ -241,7 +241,7 @@ data class FolderBreadcrumb(
 enum class BrowserTab {
     FOLDERS,
     ALL_VIDEOS,
-    SHARED,
+    ALL_IMAGES,
     SOURCES
 }
 

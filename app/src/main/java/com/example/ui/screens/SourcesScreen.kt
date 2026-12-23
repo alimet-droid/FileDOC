@@ -155,15 +155,11 @@ fun SourcesManagerContent(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val clipboardManager = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     var editingWebDavSource by remember { mutableStateOf<MediaSourceConfig?>(null) }
     var showWebDavDialog by remember { mutableStateOf(false) }
     var editingSmbSource by remember { mutableStateOf<MediaSourceConfig?>(null) }
     var showSmbDialog by remember { mutableStateOf(false) }
-    var showManualTokenDialog by rememberSaveable { mutableStateOf(false) }
-    var manualTokenInput by rememberSaveable { mutableStateOf("") }
-    var sha1Copied by remember { mutableStateOf(false) }
     var usbRefreshTick by remember { mutableIntStateOf(0) }
     var unlockTarget by remember { mutableStateOf<Triple<String, Pair<Int, Int>, UsbDiskPartition>?>(null) }
 
@@ -276,243 +272,11 @@ fun SourcesManagerContent(
             .fillMaxSize()
             .testTag("sources_manager_list")
     ) {
-        // 1. Google Drive Cloud Card
+        // 1. Dedicated Internal Storage ("Dahili Depolama") section
         item {
-            SourcesSectionTitle(
-                title = stringResource(R.string.sources_cloud_section),
-                accent = CinemaAmber
-            )
-        }
-
-        item {
-            val isActive = isGoogleDriveConnected && activeSourceId == MediaSourceConfig.GOOGLE_DRIVE_ID
-            Surface(
-                onClick = {
-                    if (isGoogleDriveConnected) {
-                        onSelectSource(MediaSourceConfig.GOOGLE_DRIVE_ID)
-                    } else {
-                        onConnectGoogleDrive()
-                    }
-                },
-                shape = RoundedCornerShape(dimens.cardCorner),
-                color = if (isActive) CinemaAmberContainer.copy(alpha = 0.45f) else ObsidianSurface,
-                border = BorderStroke(
-                    width = 1.dp,
-                    color = if (isActive) CinemaAmber else MaterialTheme.colorScheme.outlineVariant
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("source_card_google_drive")
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(dimens.cardPadding),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(if (dimens.isCompactPhone) 10.dp else 12.dp)
-                ) {
-                    SourceIconBadge(
-                        icon = Icons.Rounded.CloudDone,
-                        accent = CinemaAmber
-                    )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Google Drive",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = when {
-                                isAuthorizingDrive -> stringResource(R.string.signin_connecting)
-                                isGoogleDriveConnected -> user.emailAddress.ifBlank { user.displayName }
-                                else -> stringResource(R.string.sources_drive_connect_hint)
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    if (isAuthorizingDrive) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            strokeWidth = 2.dp,
-                            color = CinemaAmber
-                        )
-                    } else if (isActive) {
-                        Icon(
-                            imageVector = Icons.Rounded.CheckCircle,
-                            contentDescription = null,
-                            tint = CinemaAmber,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Rounded.ChevronRight,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-        }
-
-        // Quick-Connect Popular Cloud Presets via WebDAV (Yandex Disk, Nextcloud, pCloud, Koofr)
-        item {
-            Spacer(modifier = Modifier.height(4.dp))
-            SourcesSectionTitle(
-                title = stringResource(R.string.sources_cloud_presets_section),
-                accent = CloudCyan
-            )
-        }
-
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    CloudWebDavPresetCard(
-                        title = "Yandex Disk",
-                        accent = Color(0xFFFFCC00),
-                        testTag = "preset_yandex_disk",
-                        modifier = Modifier.weight(1f),
-                        onClick = {
-                            editingWebDavSource = MediaSourceConfig(
-                                id = "",
-                                type = MediaSourceType.WEBDAV,
-                                name = "Yandex Disk",
-                                baseUrl = "https://webdav.yandex.com"
-                            )
-                            showWebDavDialog = true
-                        }
-                    )
-                    CloudWebDavPresetCard(
-                        title = "Nextcloud",
-                        accent = Color(0xFF0082C9),
-                        testTag = "preset_nextcloud",
-                        modifier = Modifier.weight(1f),
-                        onClick = {
-                            editingWebDavSource = MediaSourceConfig(
-                                id = "",
-                                type = MediaSourceType.WEBDAV,
-                                name = "Nextcloud",
-                                baseUrl = "https://sunucunuz/remote.php/dav/files/kullanici/"
-                            )
-                            showWebDavDialog = true
-                        }
-                    )
-                }
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    CloudWebDavPresetCard(
-                        title = "pCloud",
-                        accent = Color(0xFF17BEBB),
-                        testTag = "preset_pcloud",
-                        modifier = Modifier.weight(1f),
-                        onClick = {
-                            editingWebDavSource = MediaSourceConfig(
-                                id = "",
-                                type = MediaSourceType.WEBDAV,
-                                name = "pCloud",
-                                baseUrl = "https://ewebdav.pcloud.com"
-                            )
-                            showWebDavDialog = true
-                        }
-                    )
-                    CloudWebDavPresetCard(
-                        title = "Koofr",
-                        accent = Color(0xFF4CAF50),
-                        testTag = "preset_koofr",
-                        modifier = Modifier.weight(1f),
-                        onClick = {
-                            editingWebDavSource = MediaSourceConfig(
-                                id = "",
-                                type = MediaSourceType.WEBDAV,
-                                name = "Koofr",
-                                baseUrl = "https://app.koofr.net/dav/Koofr"
-                            )
-                            showWebDavDialog = true
-                        }
-                    )
-                }
-            }
-        }
-
-        // 2. Add New Connection Options (WebDAV, HTTP/HTTPS, NAS/SMB, Native Android File Manager USB)
-        item {
-            Spacer(modifier = Modifier.height(4.dp))
-            SourcesSectionTitle(
-                title = stringResource(R.string.sources_add_section),
-                accent = CloudCyan
-            )
-        }
-
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                AddConnectionTile(
-                    icon = Icons.Rounded.Language,
-                    accent = CloudCyan,
-                    title = stringResource(R.string.source_add_webdav_title),
-                    subtitle = stringResource(R.string.source_add_webdav_desc),
-                    testTag = "add_webdav_source_button",
-                    onClick = {
-                        editingWebDavSource = MediaSourceConfig(
-                            id = "",
-                            type = MediaSourceType.WEBDAV,
-                            name = "",
-                            baseUrl = "https://"
-                        )
-                        showWebDavDialog = true
-                    }
-                )
-
-                AddConnectionTile(
-                    icon = Icons.Rounded.Dns,
-                    accent = CinemaAmber,
-                    title = stringResource(R.string.source_add_http_title),
-                    subtitle = stringResource(R.string.source_add_http_desc),
-                    testTag = "add_http_source_button",
-                    onClick = {
-                        editingWebDavSource = MediaSourceConfig(
-                            id = "",
-                            type = MediaSourceType.HTTP_SERVER,
-                            name = "",
-                            baseUrl = "http://"
-                        )
-                        showWebDavDialog = true
-                    }
-                )
-
-                AddConnectionTile(
-                    icon = Icons.Rounded.Storage,
-                    accent = ReelCoral,
-                    title = stringResource(R.string.source_add_smb_title),
-                    subtitle = stringResource(R.string.source_add_smb_desc),
-                    testTag = "add_smb_source_button",
-                    onClick = {
-                        editingSmbSource = MediaSourceConfig(
-                            id = "",
-                            type = MediaSourceType.SMB_NAS,
-                            name = "",
-                            port = 445
-                        )
-                        showSmbDialog = true
-                    }
-                )
-            }
-        }
-
-        // Dedicated Internal Storage ("Dahili Depolama") section (zero broad permissions)
-        item {
-            Spacer(modifier = Modifier.height(4.dp))
             SourcesSectionTitle(
                 title = stringResource(R.string.sources_internal_storage_section),
-                accent = CloudCyan
+                accent = CinemaAmber
             )
         }
 
@@ -734,6 +498,154 @@ fun SourcesManagerContent(
             }
         }
 
+        // 2. Quick-Connect Popular Cloud Presets via WebDAV (Yandex Disk, Nextcloud, pCloud, Koofr)
+        item {
+            Spacer(modifier = Modifier.height(4.dp))
+            SourcesSectionTitle(
+                title = stringResource(R.string.sources_cloud_presets_section),
+                accent = CloudCyan
+            )
+        }
+
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    CloudWebDavPresetCard(
+                        title = "Yandex Disk",
+                        accent = Color(0xFFFFCC00),
+                        testTag = "preset_yandex_disk",
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            editingWebDavSource = MediaSourceConfig(
+                                id = "",
+                                type = MediaSourceType.WEBDAV,
+                                name = "Yandex Disk",
+                                baseUrl = "https://webdav.yandex.com"
+                            )
+                            showWebDavDialog = true
+                        }
+                    )
+                    CloudWebDavPresetCard(
+                        title = "Nextcloud",
+                        accent = Color(0xFF0082C9),
+                        testTag = "preset_nextcloud",
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            editingWebDavSource = MediaSourceConfig(
+                                id = "",
+                                type = MediaSourceType.WEBDAV,
+                                name = "Nextcloud",
+                                baseUrl = "https://sunucunuz/remote.php/dav/files/kullanici/"
+                            )
+                            showWebDavDialog = true
+                        }
+                    )
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    CloudWebDavPresetCard(
+                        title = "pCloud",
+                        accent = Color(0xFF17BEBB),
+                        testTag = "preset_pcloud",
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            editingWebDavSource = MediaSourceConfig(
+                                id = "",
+                                type = MediaSourceType.WEBDAV,
+                                name = "pCloud",
+                                baseUrl = "https://ewebdav.pcloud.com"
+                            )
+                            showWebDavDialog = true
+                        }
+                    )
+                    CloudWebDavPresetCard(
+                        title = "Koofr",
+                        accent = Color(0xFF4CAF50),
+                        testTag = "preset_koofr",
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            editingWebDavSource = MediaSourceConfig(
+                                id = "",
+                                type = MediaSourceType.WEBDAV,
+                                name = "Koofr",
+                                baseUrl = "https://app.koofr.net/dav/Koofr"
+                            )
+                            showWebDavDialog = true
+                        }
+                    )
+                }
+            }
+        }
+
+        // 3. Add New Network Connection Options (WebDAV, HTTP/HTTPS, NAS/SMB)
+        item {
+            Spacer(modifier = Modifier.height(4.dp))
+            SourcesSectionTitle(
+                title = stringResource(R.string.sources_add_section),
+                accent = CloudCyan
+            )
+        }
+
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                AddConnectionTile(
+                    icon = Icons.Rounded.Language,
+                    accent = CloudCyan,
+                    title = stringResource(R.string.source_add_webdav_title),
+                    subtitle = stringResource(R.string.source_add_webdav_desc),
+                    testTag = "add_webdav_source_button",
+                    onClick = {
+                        editingWebDavSource = MediaSourceConfig(
+                            id = "",
+                            type = MediaSourceType.WEBDAV,
+                            name = "",
+                            baseUrl = "https://"
+                        )
+                        showWebDavDialog = true
+                    }
+                )
+
+                AddConnectionTile(
+                    icon = Icons.Rounded.Dns,
+                    accent = CinemaAmber,
+                    title = stringResource(R.string.source_add_http_title),
+                    subtitle = stringResource(R.string.source_add_http_desc),
+                    testTag = "add_http_source_button",
+                    onClick = {
+                        editingWebDavSource = MediaSourceConfig(
+                            id = "",
+                            type = MediaSourceType.HTTP_SERVER,
+                            name = "",
+                            baseUrl = "http://"
+                        )
+                        showWebDavDialog = true
+                    }
+                )
+
+                AddConnectionTile(
+                    icon = Icons.Rounded.Storage,
+                    accent = ReelCoral,
+                    title = stringResource(R.string.source_add_smb_title),
+                    subtitle = stringResource(R.string.source_add_smb_desc),
+                    testTag = "add_smb_source_button",
+                    onClick = {
+                        editingSmbSource = MediaSourceConfig(
+                            id = "",
+                            type = MediaSourceType.SMB_NAS,
+                            name = "",
+                            port = 445
+                        )
+                        showSmbDialog = true
+                    }
+                )
+            }
+        }
+
         // Direct USB Host Mass Storage Disks (APFS Encrypted, APFS, BitLocker / BitLocker To Go, exFAT, NTFS)
         item {
             Spacer(modifier = Modifier.height(4.dp))
@@ -916,195 +828,6 @@ fun SourcesManagerContent(
             onSave = { config ->
                 showSmbDialog = false
                 onSaveSource(config)
-            }
-        )
-    }
-
-    driveAuthError?.let { authErr ->
-        AlertDialog(
-            onDismissRequest = {
-                sha1Copied = false
-                onDismissDriveAuthError()
-            },
-            containerColor = ObsidianSurfaceElevated,
-            icon = {
-                Icon(
-                    imageVector = Icons.Rounded.ErrorOutline,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.error
-                )
-            },
-            title = {
-                Text(
-                    text = "Google Drive Bağlantı Hatası",
-                    style = MaterialTheme.typography.titleLarge
-                )
-            },
-            text = {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.verticalScroll(rememberScrollState())
-                ) {
-                    Text(
-                        text = authErr.message,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    if ((authErr.statusCode == 8 || authErr.statusCode == 10) && !authErr.signingSha1.isNullOrBlank()) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = ObsidianSurface,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Text(
-                                    text = "Paket: ${authErr.packageName}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontFamily = FontFamily.Monospace,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Text(
-                                    text = "SHA-1: ${authErr.signingSha1}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontFamily = FontFamily.Monospace,
-                                    color = CloudCyan
-                                )
-                                OutlinedButton(
-                                    onClick = {
-                                        clipboardManager.setText(
-                                            AnnotatedString("Paket: ${authErr.packageName}\nSHA-1: ${authErr.signingSha1}")
-                                        )
-                                        sha1Copied = true
-                                    },
-                                    shape = RoundedCornerShape(10.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("copy_signing_sha1_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.ContentCopy,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(if (sha1Copied) "Kopyalandı" else "Paket ve SHA-1 Bilgisini Kopyala")
-                                }
-                            }
-                        }
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            sha1Copied = false
-                            onDismissDriveAuthError()
-                            showManualTokenDialog = true
-                        },
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, CloudCyan.copy(alpha = 0.6f)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("sources_manual_token_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Key,
-                            contentDescription = null,
-                            tint = CloudCyan,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = stringResource(R.string.signin_manual_token_action),
-                            color = CloudCyan
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        sha1Copied = false
-                        onDismissDriveAuthError()
-                        onConnectGoogleDrive()
-                    },
-                    modifier = Modifier.testTag("retry_drive_auth_button")
-                ) {
-                    Text(stringResource(R.string.action_retry))
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        sha1Copied = false
-                        onDismissDriveAuthError()
-                    },
-                    modifier = Modifier.testTag("dismiss_drive_auth_error_button")
-                ) {
-                    Text(stringResource(R.string.action_cancel))
-                }
-            }
-        )
-    }
-
-    if (showManualTokenDialog) {
-        AlertDialog(
-            onDismissRequest = { showManualTokenDialog = false },
-            containerColor = ObsidianSurfaceElevated,
-            title = {
-                Text(
-                    text = stringResource(R.string.signin_manual_token_title),
-                    style = MaterialTheme.typography.titleLarge
-                )
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(
-                        text = stringResource(R.string.signin_manual_token_desc),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    OutlinedTextField(
-                        value = manualTokenInput,
-                        onValueChange = { manualTokenInput = it },
-                        placeholder = {
-                            Text(stringResource(R.string.signin_manual_token_hint))
-                        },
-                        singleLine = false,
-                        maxLines = 4,
-                        shape = RoundedCornerShape(12.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = CinemaAmber,
-                            unfocusedBorderColor = MaterialTheme.colorScheme.outline
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("sources_manual_token_input")
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val token = manualTokenInput
-                        showManualTokenDialog = false
-                        manualTokenInput = ""
-                        onManualDriveTokenSubmit(token)
-                    },
-                    enabled = manualTokenInput.trim().length >= 16,
-                    modifier = Modifier.testTag("sources_manual_token_submit_button")
-                ) {
-                    Text(stringResource(R.string.signin_manual_token_connect))
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = { showManualTokenDialog = false },
-                    modifier = Modifier.testTag("sources_manual_token_cancel_button")
-                ) {
-                    Text(stringResource(R.string.action_cancel))
-                }
             }
         )
     }

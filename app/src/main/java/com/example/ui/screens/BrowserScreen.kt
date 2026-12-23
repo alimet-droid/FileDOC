@@ -44,12 +44,11 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Folder
-import androidx.compose.material.icons.outlined.PeopleOutline
+import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesomeMotion
@@ -63,11 +62,12 @@ import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.GridView
-import androidx.compose.material.icons.rounded.People
-import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material.icons.rounded.VideocamOff
@@ -129,6 +129,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -323,7 +324,7 @@ fun BrowserScreen(
     var detailsDoc by remember { mutableStateOf<DriveDocument?>(null) }
     var renamingItem by remember { mutableStateOf<FileManagerItem?>(null) }
     var deletingSingleItem by remember { mutableStateOf<FileManagerItem?>(null) }
-    val isSourceReadOnly = !browserState.canCreateInCurrentFolder
+    val isSourceReadOnly = !browserState.canModifyItemsInCurrentView
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -475,7 +476,7 @@ fun BrowserScreen(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = "Google Drive • WebDAV • NAS • Dahili • USB",
+                                        text = "Dahili • USB • NAS • WebDAV",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
@@ -687,33 +688,13 @@ fun BrowserScreen(
 
                             IconButton(
                                 onClick = { showAccountSheet = true },
-                                modifier = Modifier.testTag("account_button")
+                                modifier = Modifier.testTag("settings_button")
                             ) {
-                                if (!user.photoLink.isNullOrBlank()) {
-                                    AsyncImage(
-                                        model = user.photoLink,
-                                        contentDescription = stringResource(R.string.action_account),
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier
-                                            .size(28.dp)
-                                            .clip(CircleShape)
-                                    )
-                                } else {
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = CinemaAmberContainer,
-                                        modifier = Modifier.size(28.dp)
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Person,
-                                                contentDescription = stringResource(R.string.action_account),
-                                                tint = CinemaAmber,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        }
-                                    }
-                                }
+                                Icon(
+                                    imageVector = Icons.Rounded.Settings,
+                                    contentDescription = stringResource(R.string.action_settings),
+                                    tint = MaterialTheme.colorScheme.onBackground
+                                )
                             }
                         }
                     )
@@ -832,8 +813,64 @@ fun BrowserScreen(
                         }
 
                         AnimatedVisibility(
+                            visible = !localStorageStats.hasAllFilesAccess &&
+                                (browserState.activeTab == BrowserTab.ALL_VIDEOS ||
+                                    browserState.activeTab == BrowserTab.ALL_IMAGES)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = CinemaAmberContainer.copy(alpha = 0.45f),
+                                border = BorderStroke(1.dp, CinemaAmber.copy(alpha = 0.55f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(
+                                        horizontal = dimens.screenHorizontalPadding,
+                                        vertical = 6.dp
+                                    )
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Security,
+                                        contentDescription = null,
+                                        tint = CinemaAmber,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.empty_media_permission_desc),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Button(
+                                        onClick = onRequestAllFilesAccess,
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = CinemaAmber,
+                                            contentColor = ObsidianBase
+                                        ),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.testTag("media_tab_grant_all_files_button")
+                                    ) {
+                                        Text(
+                                            text = "İzin Ver",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        AnimatedVisibility(
                             visible = !browserState.isSearchActive &&
                                 browserState.activeTab != BrowserTab.ALL_VIDEOS &&
+                                browserState.activeTab != BrowserTab.ALL_IMAGES &&
                                 browserState.breadcrumbs.size > 1
                         ) {
                             BreadcrumbStrip(
@@ -854,6 +891,7 @@ fun BrowserScreen(
                         val showFilterStrip = !browserState.isLoading &&
                             browserState.errorMessage == null &&
                             browserState.activeTab != BrowserTab.ALL_VIDEOS &&
+                            browserState.activeTab != BrowserTab.ALL_IMAGES &&
                             (browserState.documents.isNotEmpty() ||
                                 browserState.videos.isNotEmpty() ||
                                 browserState.images.isNotEmpty())
@@ -925,6 +963,9 @@ fun BrowserScreen(
                             !hasAnyContent -> {
                                 BrowserEmptyState(
                                     isSearch = browserState.isSearchActive,
+                                    activeTab = browserState.activeTab,
+                                    hasAllFilesAccess = localStorageStats.hasAllFilesAccess,
+                                    onRequestAllFilesAccess = onRequestAllFilesAccess,
                                     onRefresh = onRefresh
                                 )
                             }
@@ -1428,7 +1469,6 @@ fun BrowserScreen(
             containerColor = ObsidianSurfaceElevated
         ) {
             AccountSheetContent(
-                user = user,
                 cacheSizeBytes = browserState.thumbCacheSizeBytes,
                 useExternalPlayer = useExternalPlayer,
                 videoThumbnailSeconds = videoThumbnailSeconds,
@@ -1441,10 +1481,6 @@ fun BrowserScreen(
                 onClearCache = {
                     showAccountSheet = false
                     onClearThumbnailCache()
-                },
-                onSignOut = {
-                    showAccountSheet = false
-                    onSignOut()
                 }
             )
         }
@@ -1951,22 +1987,22 @@ private fun DriveNavigationBar(
             modifier = Modifier.testTag("nav_tab_all_videos")
         )
         NavigationBarItem(
-            selected = activeTab == BrowserTab.SHARED,
-            onClick = { onSelectTab(BrowserTab.SHARED) },
+            selected = activeTab == BrowserTab.ALL_IMAGES,
+            onClick = { onSelectTab(BrowserTab.ALL_IMAGES) },
             icon = {
                 Icon(
-                    imageVector = if (activeTab == BrowserTab.SHARED) {
-                        Icons.Rounded.People
+                    imageVector = if (activeTab == BrowserTab.ALL_IMAGES) {
+                        Icons.Rounded.PhotoLibrary
                     } else {
-                        Icons.Outlined.PeopleOutline
+                        Icons.Outlined.PhotoLibrary
                     },
-                    contentDescription = stringResource(R.string.nav_shared),
+                    contentDescription = stringResource(R.string.nav_all_images),
                     modifier = Modifier.size(dimens.navIconSize)
                 )
             },
             label = {
                 Text(
-                    text = stringResource(R.string.nav_shared),
+                    text = stringResource(R.string.nav_all_images),
                     style = MaterialTheme.typography.labelSmall,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -1979,7 +2015,7 @@ private fun DriveNavigationBar(
                 unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
                 unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
             ),
-            modifier = Modifier.testTag("nav_tab_shared")
+            modifier = Modifier.testTag("nav_tab_all_images")
         )
         NavigationBarItem(
             selected = activeTab == BrowserTab.SOURCES,
@@ -2066,24 +2102,25 @@ private fun DriveNavigationRail(
             )
         )
         NavigationRailItem(
-            selected = activeTab == BrowserTab.SHARED,
-            onClick = { onSelectTab(BrowserTab.SHARED) },
+            selected = activeTab == BrowserTab.ALL_IMAGES,
+            onClick = { onSelectTab(BrowserTab.ALL_IMAGES) },
             icon = {
                 Icon(
-                    imageVector = if (activeTab == BrowserTab.SHARED) {
-                        Icons.Rounded.People
+                    imageVector = if (activeTab == BrowserTab.ALL_IMAGES) {
+                        Icons.Rounded.PhotoLibrary
                     } else {
-                        Icons.Outlined.PeopleOutline
+                        Icons.Outlined.PhotoLibrary
                     },
-                    contentDescription = stringResource(R.string.nav_shared)
+                    contentDescription = stringResource(R.string.nav_all_images)
                 )
             },
-            label = { Text(stringResource(R.string.nav_shared)) },
+            label = { Text(stringResource(R.string.nav_all_images)) },
             colors = NavigationRailItemDefaults.colors(
                 selectedIconColor = CinemaAmber,
                 selectedTextColor = CinemaAmber,
                 indicatorColor = CinemaAmberContainer
-            )
+            ),
+            modifier = Modifier.testTag("nav_rail_all_images")
         )
         NavigationRailItem(
             selected = activeTab == BrowserTab.SOURCES,
@@ -2453,8 +2490,12 @@ private fun BrowserLoadingState() {
 @Composable
 private fun BrowserEmptyState(
     isSearch: Boolean,
+    activeTab: BrowserTab,
+    hasAllFilesAccess: Boolean,
+    onRequestAllFilesAccess: () -> Unit,
     onRefresh: () -> Unit
 ) {
+    val isMediaTab = activeTab == BrowserTab.ALL_VIDEOS || activeTab == BrowserTab.ALL_IMAGES
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -2472,7 +2513,10 @@ private fun BrowserEmptyState(
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
-                        imageVector = Icons.Rounded.VideocamOff,
+                        imageVector = when {
+                            activeTab == BrowserTab.ALL_IMAGES -> Icons.Outlined.PhotoLibrary
+                            else -> Icons.Rounded.VideocamOff
+                        },
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(34.dp)
@@ -2481,20 +2525,51 @@ private fun BrowserEmptyState(
             }
             Text(
                 text = stringResource(
-                    if (isSearch) R.string.empty_search_title else R.string.empty_folder_media_title
+                    when {
+                        isSearch -> R.string.empty_search_title
+                        activeTab == BrowserTab.ALL_VIDEOS -> R.string.empty_videos_title
+                        activeTab == BrowserTab.ALL_IMAGES -> R.string.empty_images_title
+                        else -> R.string.empty_folder_media_title
+                    }
                 ),
                 style = MaterialTheme.typography.titleLarge,
                 textAlign = TextAlign.Center
             )
             Text(
                 text = stringResource(
-                    if (isSearch) R.string.empty_search_desc else R.string.empty_folder_desc
+                    when {
+                        isSearch -> R.string.empty_search_desc
+                        isMediaTab && !hasAllFilesAccess -> R.string.empty_media_permission_desc
+                        else -> R.string.empty_folder_desc
+                    }
                 ),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
             )
             Spacer(modifier = Modifier.height(4.dp))
+            if (isMediaTab && !hasAllFilesAccess && !isSearch) {
+                Button(
+                    onClick = onRequestAllFilesAccess,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = CinemaAmber,
+                        contentColor = ObsidianBase
+                    ),
+                    modifier = Modifier.testTag("empty_grant_all_files_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Security,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(R.string.fm_all_files_grant_btn),
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
             OutlinedButton(
                 onClick = onRefresh,
                 shape = RoundedCornerShape(12.dp),
@@ -2557,15 +2632,13 @@ private fun BrowserErrorState(
 
 @Composable
 private fun AccountSheetContent(
-    user: DriveUser,
     cacheSizeBytes: Long,
     useExternalPlayer: Boolean,
     videoThumbnailSeconds: Int,
     onSetUseExternalPlayer: (Boolean) -> Unit,
     onSetVideoThumbnailSeconds: (Int) -> Unit,
     onRefresh: () -> Unit,
-    onClearCache: () -> Unit,
-    onSignOut: () -> Unit
+    onClearCache: () -> Unit
 ) {
     Column(
         modifier = Modifier
@@ -2579,44 +2652,31 @@ private fun AccountSheetContent(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            if (!user.photoLink.isNullOrBlank()) {
-                AsyncImage(
-                    model = user.photoLink,
-                    contentDescription = user.displayName,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                )
-            } else {
-                Surface(
-                    shape = CircleShape,
-                    color = CinemaAmberContainer,
-                    modifier = Modifier.size(48.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Rounded.Person,
-                            contentDescription = null,
-                            tint = CinemaAmber,
-                            modifier = Modifier.size(26.dp)
-                        )
-                    }
+            Surface(
+                shape = CircleShape,
+                color = CinemaAmberContainer,
+                modifier = Modifier.size(48.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.Settings,
+                        contentDescription = null,
+                        tint = CinemaAmber,
+                        modifier = Modifier.size(26.dp)
+                    )
                 }
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = user.displayName,
+                    text = "${stringResource(R.string.app_name)} ${stringResource(R.string.action_settings)}",
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface
                 )
-                if (user.emailAddress.isNotBlank()) {
-                    Text(
-                        text = user.emailAddress,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+                Text(
+                    text = "Dahili Depolama • USB • NAS • WebDAV",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
 
@@ -2723,45 +2783,20 @@ private fun AccountSheetContent(
             }
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        OutlinedButton(
+            onClick = onRefresh,
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("sheet_refresh_button")
         ) {
-            OutlinedButton(
-                onClick = onRefresh,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("sheet_refresh_button")
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Refresh,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(stringResource(R.string.action_refresh))
-            }
-
-            Button(
-                onClick = onSignOut,
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.errorContainer,
-                    contentColor = MaterialTheme.colorScheme.error
-                ),
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("sign_out_button")
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.Logout,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(stringResource(R.string.action_sign_out))
-            }
+            Icon(
+                imageVector = Icons.Rounded.Refresh,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(stringResource(R.string.action_refresh))
         }
     }
 }

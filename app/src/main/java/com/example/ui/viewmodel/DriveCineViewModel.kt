@@ -146,15 +146,33 @@ data class BrowserUiState(
 ) {
     val canCreateInCurrentFolder: Boolean
         get() {
-            if (activeTab == BrowserTab.SOURCES || activeTab == BrowserTab.ALL_VIDEOS || isSearchActive) return false
-            if (activeTab == BrowserTab.SHARED && breadcrumbs.size <= 1) return false
+            if (activeTab == BrowserTab.SOURCES ||
+                activeTab == BrowserTab.ALL_VIDEOS ||
+                activeTab == BrowserTab.ALL_IMAGES ||
+                isSearchActive
+            ) return false
             return when (activeSourceType) {
                 MediaSourceType.LOCAL_DEVICE_STORAGE,
-                MediaSourceType.GOOGLE_DRIVE,
                 MediaSourceType.WEBDAV,
                 MediaSourceType.SMB_NAS,
                 MediaSourceType.INTERNAL_STORAGE,
                 MediaSourceType.USB_STORAGE -> true
+                MediaSourceType.GOOGLE_DRIVE,
+                MediaSourceType.HTTP_SERVER,
+                MediaSourceType.USB_DIRECT_DISK -> false
+            }
+        }
+
+    val canModifyItemsInCurrentView: Boolean
+        get() {
+            if (activeTab == BrowserTab.SOURCES) return false
+            return when (activeSourceType) {
+                MediaSourceType.LOCAL_DEVICE_STORAGE,
+                MediaSourceType.WEBDAV,
+                MediaSourceType.SMB_NAS,
+                MediaSourceType.INTERNAL_STORAGE,
+                MediaSourceType.USB_STORAGE -> true
+                MediaSourceType.GOOGLE_DRIVE,
                 MediaSourceType.HTTP_SERVER,
                 MediaSourceType.USB_DIRECT_DISK -> false
             }
@@ -236,24 +254,14 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
         get() = networkModule.okHttpClient
 
     private val _authState = MutableStateFlow<AuthUiState>(
-        run {
-            val persistedDriveUser = authManager.getPersistedDriveUser()
-            if (persistedDriveUser != null) {
-                AuthUiState.SignedIn(
-                    user = persistedDriveUser,
-                    isGoogleDriveConnected = true
-                )
-            } else {
-                AuthUiState.SignedIn(
-                    user = DriveUser(
-                        displayName = "Dahili Depolama",
-                        emailAddress = "Yerel ve Bulut Dosya Yöneticisi",
-                        photoLink = null
-                    ),
-                    isGoogleDriveConnected = false
-                )
-            }
-        }
+        AuthUiState.SignedIn(
+            user = DriveUser(
+                displayName = "Dahili Depolama",
+                emailAddress = "Yerel, Ağ ve USB Dosya Yöneticisi",
+                photoLink = null
+            ),
+            isGoogleDriveConnected = false
+        )
     )
     val authState: StateFlow<AuthUiState> = _authState.asStateFlow()
 
@@ -471,7 +479,6 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
         refreshDirectUsbDevices()
         refreshCacheSize()
         refreshLocalStorageStats()
-        restorePersistedGoogleDriveSession()
         loadCurrentView(reset = true)
     }
 
@@ -779,29 +786,12 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun selectSource(sourceId: String) {
         clearSelection()
-        if (sourceId == MediaSourceConfig.GOOGLE_DRIVE_ID) {
-            if (!isGoogleDriveConnected()) {
-                showMessage("Önce Google Drive hesabınızı bağlayın.")
-                return
-            }
-            _browserState.update {
-                it.copy(
-                    activeTab = BrowserTab.FOLDERS,
-                    activeSourceId = MediaSourceConfig.GOOGLE_DRIVE_ID,
-                    activeSourceType = MediaSourceType.GOOGLE_DRIVE,
-                    activeSourceName = "Google Drive",
-                    breadcrumbs = listOf(FolderBreadcrumb(DriveRepository.ROOT_FOLDER_ID, "Drive'ım")),
-                    isSearchActive = false,
-                    searchQuery = "",
-                    errorMessage = null
-                )
-            }
-            syncActiveTabFromBrowserState()
-            loadCurrentView(reset = true)
-            return
+        val effectiveId = if (sourceId == MediaSourceConfig.GOOGLE_DRIVE_ID) {
+            MediaSourceConfig.LOCAL_DEVICE_ID
+        } else {
+            sourceId
         }
-
-        val source = findAllExternalSources().firstOrNull { it.id == sourceId } ?: return
+        val source = findAllExternalSources().firstOrNull { it.id == effectiveId } ?: return
         val rootFolderId = resolveRootFolderId(source)
         _browserState.update {
             it.copy(
@@ -1054,18 +1044,7 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
         val removed = _mountedDirectUsbSources.value.firstOrNull { it.id == sourceId }
         _mountedDirectUsbSources.update { it.filterNot { src -> src.id == sourceId } }
         if (_browserState.value.activeSourceId == sourceId) {
-            if (isGoogleDriveConnected()) {
-                selectSource(MediaSourceConfig.GOOGLE_DRIVE_ID)
-            } else {
-                _browserState.update {
-                    it.copy(
-                        activeTab = BrowserTab.SOURCES,
-                        folders = emptyList(),
-                        videos = emptyList(),
-                        images = emptyList()
-                    )
-                }
-            }
+            selectSource(MediaSourceConfig.LOCAL_DEVICE_ID)
         }
         if (removed != null) {
             showMessage("${removed.name} kilitlendi ve bağlantısı kapatıldı")
@@ -1100,18 +1079,7 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
             SmbMediaRegistry.syncSources(updated)
 
             if (_browserState.value.activeSourceId == sourceId) {
-                if (isGoogleDriveConnected()) {
-                    selectSource(MediaSourceConfig.GOOGLE_DRIVE_ID)
-                } else {
-                    _browserState.update {
-                        it.copy(
-                            activeTab = BrowserTab.SOURCES,
-                            folders = emptyList(),
-                            videos = emptyList(),
-                            images = emptyList()
-                        )
-                    }
-                }
+                selectSource(MediaSourceConfig.LOCAL_DEVICE_ID)
             }
             if (target != null) {
                 showMessage("${target.name} kaldırıldı")
@@ -1122,6 +1090,7 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
     fun selectTab(tab: BrowserTab) {
         val current = _browserState.value
         if (tab == BrowserTab.SOURCES) {
+            clearSelection()
             _browserState.update {
                 it.copy(
                     activeTab = BrowserTab.SOURCES,
@@ -1133,24 +1102,18 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
             return
         }
 
-        if (tab == BrowserTab.ALL_VIDEOS || tab == BrowserTab.SHARED) {
-            if (!isGoogleDriveConnected()) {
-                showMessage("Bu sekme için Google Drive hesabınızı Kaynaklar bölümünden bağlayın.")
-                _browserState.update { it.copy(activeTab = BrowserTab.SOURCES) }
-                return
-            }
-            val rootCrumb = if (tab == BrowserTab.ALL_VIDEOS) {
-                FolderBreadcrumb("all_videos", "Tüm Videolar")
-            } else {
-                FolderBreadcrumb("shared", "Benimle Paylaşılan")
-            }
+        if (tab == BrowserTab.ALL_VIDEOS || tab == BrowserTab.ALL_IMAGES) {
+            clearSelection()
+            val tabTitle = if (tab == BrowserTab.ALL_VIDEOS) "Videolar" else "Resimler"
+            val rootPath = localClient.rootPath
             _browserState.update {
                 it.copy(
                     activeTab = tab,
-                    activeSourceId = MediaSourceConfig.GOOGLE_DRIVE_ID,
-                    activeSourceType = MediaSourceType.GOOGLE_DRIVE,
-                    activeSourceName = "Google Drive",
-                    breadcrumbs = listOf(rootCrumb),
+                    activeSourceId = MediaSourceConfig.LOCAL_DEVICE_ID,
+                    activeSourceType = MediaSourceType.LOCAL_DEVICE_STORAGE,
+                    activeSourceName = "Dahili Depolama",
+                    breadcrumbs = listOf(FolderBreadcrumb(rootPath, tabTitle)),
+                    fileFilterMode = FileFilterMode.ALL,
                     isSearchActive = false,
                     searchQuery = "",
                     errorMessage = null
@@ -1160,25 +1123,28 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
             return
         }
 
-        // FOLDERS tab: restore active tab if coming back from SOURCES/ALL_VIDEOS/SHARED
+        // FOLDERS tab: open Internal Storage folders (or restore active folder tab)
         if (current.activeTab != BrowserTab.FOLDERS) {
-            val active = _tabs.value.firstOrNull { it.id == _activeTabId.value }
+            val active = _tabs.value.firstOrNull {
+                it.id == _activeTabId.value && it.sourceId != MediaSourceConfig.GOOGLE_DRIVE_ID
+            }
             if (active != null) {
                 switchTab(active.id)
                 return
             }
+            selectSource(MediaSourceConfig.LOCAL_DEVICE_ID)
+            return
         }
         val external = findActiveExternalSource()
         if (external != null) {
-            if (current.activeTab == BrowserTab.FOLDERS && !current.isSearchActive && current.breadcrumbs.size <= 1) {
+            if (current.activeTab == BrowserTab.FOLDERS &&
+                external.id == MediaSourceConfig.LOCAL_DEVICE_ID &&
+                !current.isSearchActive &&
+                current.breadcrumbs.size <= 1
+            ) {
                 return
             }
-            selectSource(external.id)
-        } else if (isGoogleDriveConnected()) {
-            if (current.activeTab == BrowserTab.FOLDERS && !current.isSearchActive && current.breadcrumbs.size <= 1) {
-                return
-            }
-            selectSource(MediaSourceConfig.GOOGLE_DRIVE_ID)
+            selectSource(MediaSourceConfig.LOCAL_DEVICE_ID)
         } else {
             selectSource(MediaSourceConfig.LOCAL_DEVICE_ID)
         }
@@ -1233,7 +1199,11 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
         clearSelection()
         _browserState.update { state ->
             state.copy(
-                activeTab = if (state.activeTab == BrowserTab.ALL_VIDEOS) BrowserTab.FOLDERS else state.activeTab,
+                activeTab = if (state.activeTab == BrowserTab.ALL_VIDEOS || state.activeTab == BrowserTab.ALL_IMAGES) {
+                    BrowserTab.FOLDERS
+                } else {
+                    state.activeTab
+                },
                 breadcrumbs = state.breadcrumbs + FolderBreadcrumb(folder.id, folder.name),
                 isSearchActive = false,
                 searchQuery = "",
@@ -1316,7 +1286,8 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
         val activeExternal = findActiveExternalSource()
         if (activeExternal != null) {
             val q = query.trim()
-            if (activeExternal.type == MediaSourceType.LOCAL_DEVICE_STORAGE) {
+            val currentTab = _browserState.value.activeTab
+            if (activeExternal.type == MediaSourceType.LOCAL_DEVICE_STORAGE && currentTab == BrowserTab.FOLDERS) {
                 searchDebounceJob?.cancel()
                 if (q.isEmpty()) {
                     _browserState.update {
@@ -1523,15 +1494,15 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
         val target = ThumbnailBatchTarget(
             displayName = displayName,
             activeTab = state.activeTab,
-            folderId = state.breadcrumbs.lastOrNull()?.id ?: DriveRepository.ROOT_FOLDER_ID,
-            isRootSharedTab = state.activeTab == BrowserTab.SHARED && state.breadcrumbs.size <= 1,
+            folderId = state.breadcrumbs.lastOrNull()?.id ?: localClient.rootPath,
+            isRootSharedTab = false,
             searchQuery = if (state.isSearchActive && state.searchQuery.isNotBlank()) state.searchQuery else null,
             sortOrder = sortOrder.value,
             initialFolders = state.folders,
             initialVideos = state.videos,
             initialImages = state.images,
             initialNextPageToken = state.nextPageToken,
-            isGoogleDriveSource = externalSource == null,
+            isGoogleDriveSource = false,
             folderCoverPeeker = peeker
         )
         ThumbnailPrefetchCoordinator.configure(repository, thumbnailEngine)
@@ -1570,12 +1541,26 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
                         MediaSourceType.LOCAL_DEVICE_STORAGE -> {
                             refreshLocalStorageStats()
                             val fallbackRoot = externalSource.treeUri.ifBlank { localClient.rootPath }
-                            localClient.listDirectory(
-                                directoryPath = currentPath.ifBlank { fallbackRoot },
-                                sortOrder = activeSort,
-                                showHidden = showHiddenFiles.value,
-                                sourceId = externalSource.id
-                            )
+                            when (state.activeTab) {
+                                BrowserTab.ALL_VIDEOS -> localClient.listAllVideos(
+                                    directoryPath = fallbackRoot,
+                                    sortOrder = activeSort,
+                                    showHidden = showHiddenFiles.value,
+                                    sourceId = externalSource.id
+                                )
+                                BrowserTab.ALL_IMAGES -> localClient.listAllImages(
+                                    directoryPath = fallbackRoot,
+                                    sortOrder = activeSort,
+                                    showHidden = showHiddenFiles.value,
+                                    sourceId = externalSource.id
+                                )
+                                else -> localClient.listDirectory(
+                                    directoryPath = currentPath.ifBlank { fallbackRoot },
+                                    sortOrder = activeSort,
+                                    showHidden = showHiddenFiles.value,
+                                    sourceId = externalSource.id
+                                )
+                            }
                         }
                         MediaSourceType.WEBDAV, MediaSourceType.HTTP_SERVER -> {
                             webDavClient.listDirectory(externalSource, currentPath, activeSort)
@@ -1590,29 +1575,35 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
                             directUsbClient.listDirectory(externalSource, currentPath, activeSort)
                         }
                         MediaSourceType.GOOGLE_DRIVE -> {
-                            repository.listFolderContents(
-                                currentPath.ifBlank { DriveRepository.ROOT_FOLDER_ID },
-                                activeSort,
-                                pageToken
+                            localClient.listDirectory(
+                                directoryPath = localClient.rootPath,
+                                sortOrder = activeSort,
+                                showHidden = showHiddenFiles.value,
+                                sourceId = MediaSourceConfig.LOCAL_DEVICE_ID
                             )
                         }
                     }
                 } else {
-                    when {
-                        state.isSearchActive && state.searchQuery.isNotBlank() -> {
-                            repository.searchDrive(state.searchQuery, activeSort, pageToken)
-                        }
-                        state.activeTab == BrowserTab.ALL_VIDEOS -> {
-                            repository.listAllVideos(activeSort, pageToken)
-                        }
-                        state.activeTab == BrowserTab.SHARED && state.breadcrumbs.size <= 1 -> {
-                            repository.listSharedItems(activeSort, pageToken)
-                        }
-                        else -> {
-                            val folderId = state.breadcrumbs.lastOrNull()?.id
-                                ?: DriveRepository.ROOT_FOLDER_ID
-                            repository.listFolderContents(folderId, activeSort, pageToken)
-                        }
+                    refreshLocalStorageStats()
+                    when (state.activeTab) {
+                        BrowserTab.ALL_VIDEOS -> localClient.listAllVideos(
+                            directoryPath = localClient.rootPath,
+                            sortOrder = activeSort,
+                            showHidden = showHiddenFiles.value,
+                            sourceId = MediaSourceConfig.LOCAL_DEVICE_ID
+                        )
+                        BrowserTab.ALL_IMAGES -> localClient.listAllImages(
+                            directoryPath = localClient.rootPath,
+                            sortOrder = activeSort,
+                            showHidden = showHiddenFiles.value,
+                            sourceId = MediaSourceConfig.LOCAL_DEVICE_ID
+                        )
+                        else -> localClient.listDirectory(
+                            directoryPath = localClient.rootPath,
+                            sortOrder = activeSort,
+                            showHidden = showHiddenFiles.value,
+                            sourceId = MediaSourceConfig.LOCAL_DEVICE_ID
+                        )
                     }
                 }
 
@@ -2204,9 +2195,14 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
                         }
                     }
                     if (_browserState.value.activeSourceId == MediaSourceConfig.LOCAL_DEVICE_ID) {
+                        val crumbTitle = when (_browserState.value.activeTab) {
+                            BrowserTab.ALL_VIDEOS -> "Videolar"
+                            BrowserTab.ALL_IMAGES -> "Resimler"
+                            else -> "Dahili Depolama"
+                        }
                         _browserState.update {
                             it.copy(
-                                breadcrumbs = listOf(FolderBreadcrumb(newRoot, "Dahili Depolama")),
+                                breadcrumbs = listOf(FolderBreadcrumb(newRoot, crumbTitle)),
                                 snackbarMessage = "Tüm dosyalara erişim etkinleştirildi — Dahili Depolama doğrudan açıldı"
                             )
                         }
@@ -2337,28 +2333,19 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun openNewTab(sourceId: String) {
-        if (sourceId == MediaSourceConfig.GOOGLE_DRIVE_ID && !isGoogleDriveConnected()) {
-            showMessage("Önce Google Drive hesabınızı bağlayın.")
-            return
-        }
-        val newTab = if (sourceId == MediaSourceConfig.GOOGLE_DRIVE_ID) {
-            FileManagerTab(
-                id = "tab_${UUID.randomUUID().toString().take(8)}",
-                sourceId = MediaSourceConfig.GOOGLE_DRIVE_ID,
-                sourceType = MediaSourceType.GOOGLE_DRIVE,
-                sourceName = "Google Drive",
-                breadcrumbs = listOf(FolderBreadcrumb(DriveRepository.ROOT_FOLDER_ID, "Drive'ım"))
-            )
+        val effectiveId = if (sourceId == MediaSourceConfig.GOOGLE_DRIVE_ID) {
+            MediaSourceConfig.LOCAL_DEVICE_ID
         } else {
-            val source = findAllExternalSources().firstOrNull { it.id == sourceId } ?: return
-            FileManagerTab(
-                id = "tab_${UUID.randomUUID().toString().take(8)}",
-                sourceId = source.id,
-                sourceType = source.type,
-                sourceName = source.name,
-                breadcrumbs = listOf(FolderBreadcrumb(resolveRootFolderId(source), source.name))
-            )
+            sourceId
         }
+        val source = findAllExternalSources().firstOrNull { it.id == effectiveId } ?: return
+        val newTab = FileManagerTab(
+            id = "tab_${UUID.randomUUID().toString().take(8)}",
+            sourceId = source.id,
+            sourceType = source.type,
+            sourceName = source.name,
+            breadcrumbs = listOf(FolderBreadcrumb(resolveRootFolderId(source), source.name))
+        )
         _tabs.update { it + newTab }
         switchTab(newTab.id)
     }
@@ -3045,21 +3032,13 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun openBookmark(bookmark: FavoriteFolderBookmark) {
-        if (bookmark.sourceId == MediaSourceConfig.GOOGLE_DRIVE_ID && !isGoogleDriveConnected()) {
-            showMessage("Bu favori için Google Drive hesabınızı bağlayın.")
-            return
-        }
-        val source = if (bookmark.sourceId == MediaSourceConfig.GOOGLE_DRIVE_ID) {
-            null
-        } else {
-            findAllExternalSources().firstOrNull { it.id == bookmark.sourceId }
-        }
-        if (bookmark.sourceId != MediaSourceConfig.GOOGLE_DRIVE_ID && source == null) {
+        val source = findAllExternalSources().firstOrNull { it.id == bookmark.sourceId }
+        if (source == null) {
             showMessage("Bu favorinin bağlı olduğu kaynak şu anda mevcut değil.")
             return
         }
-        val rootId = source?.let { resolveRootFolderId(it) } ?: DriveRepository.ROOT_FOLDER_ID
-        val rootName = source?.name ?: "Drive'ım"
+        val rootId = resolveRootFolderId(source)
+        val rootName = source.name
         val crumbs = if (bookmark.folderId == rootId) {
             listOf(FolderBreadcrumb(rootId, rootName))
         } else {

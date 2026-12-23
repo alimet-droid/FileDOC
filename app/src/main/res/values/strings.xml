@@ -4,11 +4,11 @@
     <!-- Onboarding / Sign In -->
     <string name="signin_tagline">Bulut, NAS ve USB Dosya Yöneticisi</string>
     <string name="signin_headline">Dökümanlarını düzenle, videolarını izle, tüm bulut ve disklerini tek yerden yönet</string>
-    <string name="signin_subtitle">Google Drive, WebDAV, NAS/SMB, Dahili Depolama ve şifreli USB disklerdeki tüm dosya ve dökümanlara anında ulaş.</string>
+    <string name="signin_subtitle">Dahili Depolama, WebDAV, NAS/SMB ve şifreli USB disklerdeki tüm dosya ve dökümanlara anında ulaş.</string>
     <string name="signin_feature_thumbnails_title">Döküman Aç ve Düzenle</string>
     <string name="signin_feature_thumbnails_desc">PDF, Word (DOCX), Excel (XLSX), PowerPoint (PPTX), Markdown, kod ve metin dosyalarını aç, düzenle ve kaydet.</string>
-    <string name="signin_feature_folders_title">Tüm Bulut ve Diskler Tek Yerde</string>
-    <string name="signin_feature_folders_desc">Google Drive, Yandex Disk, Nextcloud, WebDAV, NAS/SMB, Dahili Depolama ve APFS/BitLocker USB desteği.</string>
+    <string name="signin_feature_folders_title">Tüm Depolama ve Diskler Tek Yerde</string>
+    <string name="signin_feature_folders_desc">Dahili Depolama, Yandex Disk, Nextcloud, WebDAV, NAS/SMB ve APFS/BitLocker USB desteği.</string>
     <string name="signin_feature_player_title">Akıcı Medya ve Hızlı Önizleme</string>
     <string name="signin_feature_player_desc">Anında video karesi yakalama, altyazılı oynatıcı, slayt gösterisi ve ayarlanabilir ızgara boyutu.</string>
     <string name="signin_connect_google_drive">Google Drive ile Bağlan</string>
@@ -22,7 +22,8 @@
 
     <!-- Tabs & Navigation -->
     <string name="nav_folders">Klasörler</string>
-    <string name="nav_all_videos">Tüm Videolar</string>
+    <string name="nav_all_videos">Videolar</string>
+    <string name="nav_all_images">Resimler</string>
     <string name="nav_shared">Paylaşılan</string>
     <string name="root_my_drive">Drive\'ım</string>
     <string name="root_shared_with_me">Benimle Paylaşılan</string>
@@ -39,6 +40,7 @@
     <string name="action_view_grid">Izgara görünümü</string>
     <string name="action_view_list">Liste görünümü</string>
     <string name="action_account">Hesap</string>
+    <string name="action_settings">Ayarlar</string>
     <string name="action_sign_out">Çıkış Yap</string>
     <string name="action_clear_thumb_cache">Küçük Resim Önbelleğini Temizle</string>
     <string name="action_retry">Tekrar Dene</string>
@@ -57,8 +59,11 @@
     <string name="empty_folder_desc">Yeni döküman veya klasör oluşturabilir ya da farklı bir kaynak seçebilirsiniz.</string>
     <string name="empty_search_title">Sonuç bulunamadı</string>
     <string name="empty_search_desc">Farklı bir dosya, döküman veya klasör adı deneyin.</string>
-    <string name="error_generic_title">Google Drive\'a ulaşılamadı</string>
-    <string name="error_session_expired">Oturum süresi doldu. Lütfen tekrar bağlanın.</string>
+    <string name="empty_videos_title">Dahili depolamada video bulunamadı</string>
+    <string name="empty_images_title">Dahili depolamada resim bulunamadı</string>
+    <string name="empty_media_permission_desc">Cihazınızdaki tüm video ve resimleri görmek için Tüm Dosyalara Erişim izni verebilirsiniz.</string>
+    <string name="error_generic_title">İçeriğe ulaşılamadı</string>
+    <string name="error_session_expired">Bağlantı süresi doldu. Lütfen tekrar deneyin.</string>
 
     <!-- Video Player -->
     <string name="player_play">Oynat</string>
@@ -121,12 +126,12 @@
     <string name="player_filter_contrast">Kontrast</string>
     <string name="player_filter_saturation">Renk Canlılığı</string>
     <string name="player_subtitles_title">Altyazı ve Ses İzleri</string>
-    <string name="player_subtitles_subtitle">Gömülü, Drive klasöründeki veya cihazdaki altyazıları seçin</string>
+    <string name="player_subtitles_subtitle">Gömülü, klasördeki veya cihazdaki altyazıları seçin</string>
     <string name="player_subtitles_off">Altyazı Kapalı</string>
     <string name="player_subtitles_embedded_section">Video İçi Altyazılar</string>
-    <string name="player_subtitles_drive_section">Google Drive Klasöründeki Altyazılar</string>
+    <string name="player_subtitles_drive_section">Klasördeki Altyazılar</string>
     <string name="player_subtitles_scanning_drive">Klasördeki altyazılar taranıyor…</string>
-    <string name="player_subtitle_source_drive">Drive Altyazısı</string>
+    <string name="player_subtitle_source_drive">Klasör Altyazısı</string>
     <string name="player_subtitle_source_local">Cihazdan Eklendi</string>
     <string name="player_subtitle_add_local">Cihazdan Altyazı Ekle (.srt / .vtt / .ass)</string>
     <string name="player_subtitle_size_label">Altyazı Boyutu</string>
