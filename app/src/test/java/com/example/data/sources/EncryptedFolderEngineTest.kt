@@ -112,4 +112,90 @@ class EncryptedFolderEngineTest {
         assertFalse(k1 == k2)
         assertTrue(k1.matches(Regex("^[0-9a-f]{32}$")))
     }
+
+    @Test
+    fun multipleVaultsAndNestedEncryptedSubfolders_createRenameMoveDeleteAndPersist() = runBlocking {
+        val engine = EncryptedFolderEngine()
+        val deviceRoot = tempFolder.newFolder("device_storage")
+        val usbRoot = tempFolder.newFolder("usb_otg")
+
+        // Create multiple independent vaults across Device and USB with distinct passwords
+        val deviceVaultA = engine.createLocalVault(deviceRoot, "Kisisel_Kasa", "passA123", storageLabel = "Dahili Depolama")
+        val deviceVaultB = engine.createLocalVault(deviceRoot, "Is_Belgeleri", "passB456", storageLabel = "Dahili Depolama")
+        val usbVault = engine.createLocalVault(usbRoot, "USB_Yedek_Kasa", "passUsb789", storageLabel = "USB Bellek")
+
+        val discovered = engine.discoverLocalVaults(
+            roots = listOf(
+                Triple(deviceRoot, MediaSourceConfig.LOCAL_DEVICE_ID, "Dahili Depolama"),
+                Triple(usbRoot, MediaSourceConfig.LOCAL_DEVICE_ID, "USB Bellek")
+            )
+        )
+        assertEquals(3, discovered.size)
+        assertTrue(discovered.any { it.id == deviceVaultA.id })
+        assertTrue(discovered.any { it.id == deviceVaultB.id })
+        assertTrue(discovered.any { it.id == usbVault.id })
+
+        // Create nested subfolders inside deviceVaultA: "Fotograflar" -> "Fotograflar/2026" and "Belgeler"
+        val p1 = engine.createVaultSubfolder(deviceVaultA, parentPath = "", folderName = "Fotograflar")
+        val f1 = p1.folders.first { it.fullPath == "Fotograflar" }
+        val p2 = engine.createVaultSubfolder(deviceVaultA, parentPath = "Fotograflar", folderName = "2026")
+        assertTrue(p2.folders.any { it.fullPath == "Fotograflar/2026" })
+        val p3 = engine.createVaultSubfolder(deviceVaultA, parentPath = "", folderName = "Belgeler")
+        assertTrue(p3.folders.any { it.fullPath == "Belgeler" })
+
+        // Ensure multi-level chain creates missing ancestors automatically
+        engine.ensureVaultSubpathChain(deviceVaultA, "Arsiv/Projeler/Gizli")
+
+        // Encrypt a file into nested subfolder "Fotograflar/2026" while keeping its original file path metadata
+        val samplePayload = "Gizli not icerigi 2026".toByteArray()
+        val originalSourceFile = File(deviceRoot, "tatil.txt").apply { writeBytes(samplePayload) }
+        val entry = engine.encryptStreamIntoVault(
+            location = deviceVaultA,
+            originalName = "tatil.txt",
+            mimeType = "text/plain",
+            originalSizeBytes = samplePayload.size.toLong(),
+            originalSourceId = MediaSourceConfig.LOCAL_DEVICE_ID,
+            originalSourceType = MediaSourceType.LOCAL_DEVICE_STORAGE,
+            originalParentPath = deviceRoot.absolutePath,
+            originalFullPath = originalSourceFile.absolutePath,
+            vaultSubpath = "Fotograflar/2026",
+            inputStream = ByteArrayInputStream(samplePayload)
+        )
+        assertEquals("Fotograflar/2026", entry.vaultSubpath)
+        // Original file remains untouched unless caller explicitly deletes it
+        assertTrue(originalSourceFile.isFile)
+
+        // Verify subfolder names are NOT leaked in plaintext on disk
+        val vaultDiskNames = File(deviceVaultA.folderPathOrUri).listFiles()?.map { it.name }.orEmpty()
+        assertFalse(vaultDiskNames.any { it.contains("Fotograflar") || it.contains("2026") || it.contains("tatil") })
+
+        // Rename parent folder "Fotograflar" -> "Medya" and verify descendant folder & entry paths update
+        val renamedSnap = engine.renameVaultSubfolder(deviceVaultA, f1.folderId, "Medya")
+        assertTrue(renamedSnap.folders.any { it.fullPath == "Medya" })
+        assertTrue(renamedSnap.folders.any { it.fullPath == "Medya/2026" })
+        assertEquals("Medya/2026", renamedSnap.entries.first { it.entryId == entry.entryId }.vaultSubpath)
+
+        // Move entry to "Belgeler"
+        val movedSnap = engine.moveEntriesToSubfolder(deviceVaultA, setOf(entry.entryId), "Belgeler")
+        assertEquals("Belgeler", movedSnap.entries.first { it.entryId == entry.entryId }.vaultSubpath)
+
+        // Lock and re-unlock vault; verify folders and entry subpath persist inside encrypted index
+        engine.lockVault(deviceVaultA.folderPathOrUri)
+        val unlockedSnap = engine.unlockVaultSnapshot(deviceVaultA, "passA123")
+        assertTrue(unlockedSnap.folders.any { it.fullPath == "Medya/2026" })
+        assertTrue(unlockedSnap.folders.any { it.fullPath == "Arsiv/Projeler/Gizli" })
+        assertEquals("Belgeler", unlockedSnap.entries.first { it.entryId == entry.entryId }.vaultSubpath)
+
+        // Decrypt to a custom destination folder and verify byte-for-byte match
+        val customRestoreDir = tempFolder.newFolder("custom_restore_dir")
+        val customRestored = File(customRestoreDir, "tatil.txt")
+        engine.decryptEntryToFile(deviceVaultA, unlockedSnap.entries.first(), customRestored)
+        assertArrayEquals(samplePayload, customRestored.readBytes())
+
+        // Delete "Belgeler" subfolder and verify both folder and nested encrypted .ddenc file are removed
+        val afterDeleteSnap = engine.deleteVaultSubfolder(deviceVaultA, "Belgeler")
+        assertFalse(afterDeleteSnap.folders.any { it.fullPath == "Belgeler" })
+        assertTrue(afterDeleteSnap.entries.isEmpty())
+        assertFalse(File(deviceVaultA.folderPathOrUri, "${entry.entryId}.ddenc").exists())
+    }
 }

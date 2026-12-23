@@ -15,17 +15,28 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.CreateNewFolder
+import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.DriveFileMove
 import androidx.compose.material.icons.rounded.EnhancedEncryption
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.KeyOff
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.rounded.Restore
+import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -34,6 +45,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -64,26 +77,40 @@ import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import com.example.R
 import com.example.data.auth.BiometricAuthHelper
+import com.example.data.sources.VaultEntryRecord
 import com.example.data.sources.VaultLocation
 import com.example.ui.theme.CinemaAmber
+import com.example.ui.theme.CinemaAmberContainer
 import com.example.ui.theme.CloudCyan
 import com.example.ui.theme.ObsidianBase
 import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.ObsidianSurfaceElevated
+import com.example.ui.theme.ReelCoral
 import com.example.ui.viewmodel.MoveToVaultPickerState
+import com.example.ui.viewmodel.PendingVaultEncryptionConfirmState
+import com.example.ui.viewmodel.VaultStorageTarget
 import com.example.ui.viewmodel.VaultUnlockPromptState
 
 @Composable
 fun CreateEncryptedFolderDialog(
+    storageTargets: List<VaultStorageTarget> = emptyList(),
+    initialTargetId: String? = null,
     onDismiss: () -> Unit,
-    onConfirm: (name: String, password: String, rememberPassword: Boolean) -> Unit
+    onConfirm: (name: String, password: String, rememberPassword: Boolean, selectedTarget: VaultStorageTarget?) -> Unit
 ) {
     var folderName by rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var confirmPassword by remember { mutableStateOf("") }
     var rememberPassword by rememberSaveable { mutableStateOf(true) }
     var showPassword by remember { mutableStateOf(false) }
+    var selectedTargetId by remember(storageTargets, initialTargetId) {
+        mutableStateOf(
+            storageTargets.firstOrNull { it.id == initialTargetId }?.id
+                ?: storageTargets.firstOrNull()?.id
+        )
+    }
 
+    val selectedTarget = storageTargets.firstOrNull { it.id == selectedTargetId }
     val passwordsMatch = password.isNotEmpty() && password == confirmPassword
     val isValid = folderName.trim().isNotEmpty() && password.length >= 4 && passwordsMatch
 
@@ -93,12 +120,64 @@ fun CreateEncryptedFolderDialog(
         icon = { Icon(Icons.Rounded.EnhancedEncryption, contentDescription = null, tint = CinemaAmber) },
         title = { Text(stringResource(R.string.vault_create_dialog_title)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Text(
                     text = stringResource(R.string.vault_create_dialog_desc),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+
+                if (storageTargets.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = stringResource(R.string.vault_target_storage_label),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = CinemaAmber,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(storageTargets, key = { it.id }) { target ->
+                                val isSelected = target.id == selectedTarget?.id
+                                FilterChip(
+                                    selected = isSelected,
+                                    onClick = { selectedTargetId = target.id },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = if (target.isUsb) Icons.Rounded.Usb else Icons.Rounded.PhoneAndroid,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    },
+                                    label = {
+                                        Text(
+                                            text = target.label,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = CinemaAmberContainer,
+                                        selectedLabelColor = CinemaAmber
+                                    ),
+                                    modifier = Modifier.testTag("create_vault_target_${target.id}")
+                                )
+                            }
+                        }
+                        selectedTarget?.subtitle?.takeIf { it.isNotBlank() }?.let { sub ->
+                            Text(
+                                text = sub,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = CloudCyan,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
                 OutlinedTextField(
                     value = folderName,
                     onValueChange = { folderName = it },
@@ -174,7 +253,7 @@ fun CreateEncryptedFolderDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onConfirm(folderName.trim(), password, rememberPassword) },
+                onClick = { onConfirm(folderName.trim(), password, rememberPassword, selectedTarget) },
                 enabled = isValid,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = CinemaAmber,
@@ -185,6 +264,284 @@ fun CreateEncryptedFolderDialog(
                 Text(stringResource(R.string.vault_create_confirm), fontWeight = FontWeight.Bold)
             }
         },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.action_cancel))
+            }
+        }
+    )
+}
+
+/**
+ * Explicit prompt shown whenever encrypting files into a vault, asking the user whether
+ * original files should be deleted from their source location or kept intact.
+ */
+@Composable
+fun EncryptOriginalsChoiceDialog(
+    state: PendingVaultEncryptionConfirmState,
+    onKeepOriginals: () -> Unit,
+    onDeleteOriginals: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = ObsidianSurfaceElevated,
+        icon = { Icon(Icons.Rounded.EnhancedEncryption, contentDescription = null, tint = CinemaAmber) },
+        title = { Text(stringResource(R.string.vault_encrypt_choice_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = stringResource(
+                        R.string.vault_encrypt_choice_desc,
+                        state.items.size,
+                        state.location.name,
+                        state.location.storageLabel
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                // Option 1: Encrypt & Keep Originals
+                Surface(
+                    onClick = onKeepOriginals,
+                    shape = RoundedCornerShape(14.dp),
+                    color = ObsidianSurface,
+                    border = BorderStroke(1.2.dp, CloudCyan.copy(alpha = 0.7f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("encrypt_choice_keep_originals_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ContentCopy,
+                            contentDescription = null,
+                            tint = CloudCyan,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.vault_encrypt_keep_originals_btn),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = CloudCyan
+                            )
+                            Text(
+                                text = stringResource(R.string.vault_encrypt_keep_hint),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = null,
+                            tint = CloudCyan
+                        )
+                    }
+                }
+
+                // Option 2: Encrypt & Delete Originals
+                Surface(
+                    onClick = onDeleteOriginals,
+                    shape = RoundedCornerShape(14.dp),
+                    color = ObsidianSurface,
+                    border = BorderStroke(1.2.dp, ReelCoral.copy(alpha = 0.75f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("encrypt_choice_delete_originals_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteSweep,
+                            contentDescription = null,
+                            tint = ReelCoral,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.vault_encrypt_delete_originals_btn),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = ReelCoral
+                            )
+                            Text(
+                                text = stringResource(R.string.vault_encrypt_delete_hint),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = null,
+                            tint = ReelCoral
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("encrypt_choice_cancel_button")
+            ) {
+                Text(stringResource(R.string.action_cancel))
+            }
+        }
+    )
+}
+
+/**
+ * Explicit destination chooser shown when decrypting 1 or more vault files:
+ * lets the user pick between restoring to the original source location ("Ana / Orijinal Alan")
+ * or choosing any desired path on Device Storage or USB ("İstenen Yol").
+ */
+@Composable
+fun DecryptVaultDestinationDialog(
+    entries: List<VaultEntryRecord>,
+    initialRemoveFromVault: Boolean,
+    onDecryptToOriginal: (removeFromVault: Boolean) -> Unit,
+    onDecryptToChosenPath: (removeFromVault: Boolean) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var removeFromVault by rememberSaveable { mutableStateOf(initialRemoveFromVault) }
+    val singleOriginalPath = entries.singleOrNull()?.originalParentPath?.takeIf { it.isNotBlank() }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = ObsidianSurfaceElevated,
+        icon = { Icon(Icons.Rounded.LockOpen, contentDescription = null, tint = CinemaAmber) },
+        title = { Text(stringResource(R.string.vault_decrypt_dialog_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = stringResource(R.string.vault_decrypt_dialog_desc, entries.size),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                // Option 1: Restore to Original / Main Location
+                Surface(
+                    onClick = { onDecryptToOriginal(removeFromVault) },
+                    shape = RoundedCornerShape(14.dp),
+                    color = ObsidianSurface,
+                    border = BorderStroke(1.2.dp, CinemaAmber.copy(alpha = 0.75f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("decrypt_dialog_original_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Restore,
+                            contentDescription = null,
+                            tint = CinemaAmber,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.vault_decrypt_to_original),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = CinemaAmber
+                            )
+                            Text(
+                                text = if (singleOriginalPath != null) {
+                                    stringResource(R.string.vault_decrypt_original_desc_single, singleOriginalPath)
+                                } else {
+                                    stringResource(R.string.vault_decrypt_original_desc_multi)
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = null,
+                            tint = CinemaAmber
+                        )
+                    }
+                }
+
+                // Option 2: Choose Custom Target Path (Internal Storage or USB)
+                Surface(
+                    onClick = { onDecryptToChosenPath(removeFromVault) },
+                    shape = RoundedCornerShape(14.dp),
+                    color = ObsidianSurface,
+                    border = BorderStroke(1.2.dp, CloudCyan.copy(alpha = 0.75f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("decrypt_dialog_custom_path_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DriveFileMove,
+                            contentDescription = null,
+                            tint = CloudCyan,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.vault_decrypt_to_chosen_folder),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = CloudCyan
+                            )
+                            Text(
+                                text = stringResource(R.string.vault_decrypt_chosen_desc),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Rounded.ChevronRight,
+                            contentDescription = null,
+                            tint = CloudCyan
+                        )
+                    }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { removeFromVault = !removeFromVault }
+                        .testTag("decrypt_dialog_remove_checkbox")
+                ) {
+                    Checkbox(
+                        checked = removeFromVault,
+                        onCheckedChange = { removeFromVault = it },
+                        colors = CheckboxDefaults.colors(
+                            checkedColor = CinemaAmber,
+                            checkmarkColor = ObsidianBase
+                        )
+                    )
+                    Text(
+                        text = stringResource(R.string.vault_remove_after_decrypt),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+        },
+        confirmButton = {},
         dismissButton = {
             TextButton(onClick = onDismiss) {
                 Text(stringResource(R.string.action_cancel))
@@ -244,7 +601,11 @@ fun UnlockVaultPasswordDialog(
                 Text(
                     text = if (state.pendingItemsToEncrypt.isNotEmpty()) {
                         stringResource(
-                            R.string.vault_unlock_for_move_desc,
+                            if (state.pendingDeleteOriginals) {
+                                R.string.vault_unlock_for_move_delete_desc
+                            } else {
+                                R.string.vault_unlock_for_move_keep_desc
+                            },
                             state.pendingItemsToEncrypt.size,
                             state.location.storageLabel
                         )
@@ -405,19 +766,20 @@ fun UnlockVaultPasswordDialog(
 @Composable
 fun MoveToVaultPickerDialog(
     state: MoveToVaultPickerState,
-    canCreateInCurrentFolder: Boolean,
+    storageTargets: List<VaultStorageTarget>,
     onSelectVault: (VaultLocation) -> Unit,
-    onCreateNewVaultAndMove: (name: String, password: String, rememberPassword: Boolean) -> Unit,
+    onCreateNewVaultAndMove: (name: String, password: String, rememberPassword: Boolean, target: VaultStorageTarget?) -> Unit,
     onDismiss: () -> Unit
 ) {
     var showCreateNewVault by remember { mutableStateOf(false) }
 
     if (showCreateNewVault) {
         CreateEncryptedFolderDialog(
+            storageTargets = storageTargets,
             onDismiss = { showCreateNewVault = false },
-            onConfirm = { name, pass, rememberPw ->
+            onConfirm = { name, pass, rememberPw, target ->
                 showCreateNewVault = false
-                onCreateNewVaultAndMove(name, pass, rememberPw)
+                onCreateNewVaultAndMove(name, pass, rememberPw, target)
             }
         )
         return
@@ -469,7 +831,7 @@ fun MoveToVaultPickerDialog(
                             .heightIn(max = 240.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        items(state.discoveredVaults, key = { it.id }) { vault ->
+                        items(state.discoveredVaults, key = { it.folderPathOrUri }) { vault ->
                             Surface(
                                 onClick = { onSelectVault(vault) },
                                 shape = RoundedCornerShape(12.dp),
@@ -518,7 +880,7 @@ fun MoveToVaultPickerDialog(
                     }
                 }
 
-                if (canCreateInCurrentFolder) {
+                if (storageTargets.isNotEmpty()) {
                     OutlinedButton(
                         onClick = { showCreateNewVault = true },
                         border = BorderStroke(1.dp, CinemaAmber),

@@ -35,6 +35,7 @@ import com.example.data.model.DriveVideo
 import com.example.ui.screens.ArchiveViewerScreen
 import com.example.ui.screens.BrowserScreen
 import com.example.ui.screens.DocumentViewerEditorScreen
+import com.example.ui.screens.EncryptOriginalsChoiceDialog
 import com.example.ui.screens.EncryptedVaultScreen
 import com.example.ui.screens.ImageViewerScreen
 import com.example.ui.screens.InAppFolderPickerDialog
@@ -108,6 +109,8 @@ private fun DriveCineApp(
     val vaultGridColumns by viewModel.vaultGridColumns.collectAsStateWithLifecycle()
     val vaultUnlockPrompt by viewModel.vaultUnlockPrompt.collectAsStateWithLifecycle()
     val moveToVaultPicker by viewModel.moveToVaultPicker.collectAsStateWithLifecycle()
+    val pendingVaultEncryptConfirm by viewModel.pendingVaultEncryptConfirm.collectAsStateWithLifecycle()
+    val discoveredVaults by viewModel.discoveredVaults.collectAsStateWithLifecycle()
     val archiveSession by viewModel.archiveSession.collectAsStateWithLifecycle()
     val inAppPickerState by viewModel.inAppPickerState.collectAsStateWithLifecycle()
     val selectedItems = remember(browserState, selectedItemKeys) {
@@ -115,6 +118,9 @@ private fun DriveCineApp(
     }
     val isCurrentFolderBookmarked = remember(browserState, favoriteBookmarks) {
         viewModel.isCurrentFolderBookmarked()
+    }
+    val vaultStorageTargets = remember(browserState, mountedRemovableVolumes, savedSources) {
+        viewModel.getVaultStorageTargets()
     }
 
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -409,6 +415,11 @@ private fun DriveCineApp(
                         onToggleGalleryView = { gallery -> viewModel.setVaultGalleryView(gallery) },
                         onChangeGridColumns = { cols -> viewModel.setVaultGridColumns(cols) },
                         onRequestEntryThumbnail = { entry -> viewModel.ensureVaultEntryThumbnail(entry) },
+                        onNavigateToSubpath = { subpath -> viewModel.navigateVaultSubpath(subpath) },
+                        onCreateSubfolder = { name -> viewModel.createVaultSubfolder(name) },
+                        onRenameSubfolder = { folderId, newName -> viewModel.renameVaultSubfolder(folderId, newName) },
+                        onDeleteSubfolder = { folderPath -> viewModel.deleteVaultSubfolder(folderPath) },
+                        onMoveEntriesToSubfolder = { ids, targetSub -> viewModel.moveVaultEntriesToSubfolder(ids, targetSub) },
                         onAddFiles = { viewModel.openPickerToAddFilesToVault() },
                         onDecryptToOriginal = { entries, removeAfter ->
                             viewModel.decryptVaultEntriesToOriginal(entries, removeAfter)
@@ -609,17 +620,21 @@ private fun DriveCineApp(
                         onToggleBookmarkCurrentFolder = { viewModel.toggleBookmarkForCurrentFolder() },
                         onOpenBookmark = { bm -> viewModel.openBookmark(bm) },
                         onRemoveBookmark = { id -> viewModel.removeBookmark(id) },
-                        onCreateEncryptedFolder = { name, pass, rememberPw ->
-                            viewModel.createEncryptedFolder(name, pass, rememberPw)
+                        onCreateEncryptedFolder = { name, pass, rememberPw, target ->
+                            viewModel.createEncryptedFolder(name, pass, rememberPw, target)
                         },
                         onMoveItemsToVault = { items -> viewModel.startMoveItemsToVault(items) },
                         onOpenArchiveItem = { item -> viewModel.openArchiveItem(item) },
-                        onCreateArchive = { opts -> viewModel.createArchiveFromSelection(opts) }
+                        onCreateArchive = { opts -> viewModel.createArchiveFromSelection(opts) },
+                        discoveredVaults = discoveredVaults,
+                        vaultStorageTargets = vaultStorageTargets,
+                        onOpenVault = { loc -> viewModel.openDiscoveredVault(loc) },
+                        onRefreshVaults = { viewModel.refreshDiscoveredVaults() }
                     )
                 }
             }
 
-            // Global modals for Vault unlock, Move-to-Vault picker, and In-App Folder/Multi-File Picker
+            // Global modals for Vault unlock, Move-to-Vault picker, Encrypt-originals confirmation, and In-App Folder/Multi-File Picker
             vaultUnlockPrompt?.let { prompt ->
                 UnlockVaultPasswordDialog(
                     state = prompt,
@@ -633,12 +648,21 @@ private fun DriveCineApp(
             moveToVaultPicker?.let { picker ->
                 MoveToVaultPickerDialog(
                     state = picker,
-                    canCreateInCurrentFolder = viewModel.canCreateEncryptedFolderHere(),
+                    storageTargets = vaultStorageTargets,
                     onSelectVault = { loc -> viewModel.selectVaultForMove(loc) },
-                    onCreateNewVaultAndMove = { name, pw, rememberPw ->
-                        viewModel.createVaultAndMovePending(name, pw, rememberPw)
+                    onCreateNewVaultAndMove = { name, pw, rememberPw, target ->
+                        viewModel.createVaultAndMovePending(name, pw, rememberPw, target)
                     },
                     onDismiss = { viewModel.dismissMoveToVaultPicker() }
+                )
+            }
+
+            pendingVaultEncryptConfirm?.let { confirmState ->
+                EncryptOriginalsChoiceDialog(
+                    state = confirmState,
+                    onKeepOriginals = { viewModel.confirmPendingVaultEncryption(deleteOriginals = false) },
+                    onDeleteOriginals = { viewModel.confirmPendingVaultEncryption(deleteOriginals = true) },
+                    onDismiss = { viewModel.dismissPendingVaultEncryption() }
                 )
             }
 
@@ -647,8 +671,10 @@ private fun DriveCineApp(
                     state = picker,
                     localRootPath = viewModel.localRootPath,
                     mountedVolumes = mountedRemovableVolumes,
-                    onNavigateDir = { path -> viewModel.navigateInAppPicker(path) },
-                    onSwitchVolume = { root, label -> viewModel.switchInAppPickerVolume(root, label) },
+                    safStorageSources = savedSources,
+                    onNavigateDir = { path, displayName -> viewModel.navigateInAppPicker(path, displayName) },
+                    onNavigateUp = { viewModel.navigateUpInAppPicker() },
+                    onSwitchVolume = { root, label, safId -> viewModel.switchInAppPickerVolume(root, label, safId) },
                     onCreateFolder = { name -> viewModel.createFolderInAppPicker(name) },
                     onToggleFile = { path -> viewModel.toggleInAppPickerFile(path) },
                     onConfirm = { viewModel.confirmInAppPicker() },

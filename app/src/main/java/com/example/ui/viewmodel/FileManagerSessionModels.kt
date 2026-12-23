@@ -1,6 +1,7 @@
 package com.example.ui.viewmodel
 
 import com.example.data.model.FileManagerItem
+import com.example.data.model.MediaSourceType
 import com.example.data.sources.ArchiveCompressionLevel
 import com.example.data.sources.ArchiveFormat
 import com.example.data.sources.ArchiveInspectionResult
@@ -30,8 +31,31 @@ data class ArchiveViewerSessionState(
 }
 
 /**
+ * Represents a storage destination (Device Internal Storage, current folder, mounted USB volume,
+ * or SAF USB source) where a new Encrypted Folder (Vault) can be created.
+ */
+data class VaultStorageTarget(
+    val id: String,
+    val label: String,
+    val subtitle: String,
+    val sourceId: String,
+    val sourceType: MediaSourceType,
+    val parentPathOrUri: String,
+    val isUsb: Boolean = false
+)
+
+/**
+ * Prompts the user to decide whether original files should be deleted or kept after encryption.
+ */
+data class PendingVaultEncryptionConfirmState(
+    val location: VaultLocation,
+    val items: List<FileManagerItem>,
+    val targetSubpath: String = ""
+)
+
+/**
  * Prompts the user for the vault password before opening a locked Encrypted Folder
- * or moving selected files into a locked Encrypted Folder.
+ * or encrypting selected files into a locked Encrypted Folder.
  */
 data class VaultUnlockPromptState(
     val location: VaultLocation,
@@ -39,13 +63,16 @@ data class VaultUnlockPromptState(
     val hasSavedPassword: Boolean = false,
     val biometricAvailable: Boolean = false,
     val pendingItemsToEncrypt: List<FileManagerItem> = emptyList(),
+    val pendingDeleteOriginals: Boolean = false,
+    val pendingTargetSubpath: String = "",
     val isUnlocking: Boolean = false,
     val errorMessage: String? = null
 )
 
 data class VaultThumbInfo(
-    val localFilePath: String,
-    val durationMillis: Long? = null
+    val localFilePath: String? = null,
+    val durationMillis: Long? = null,
+    val textSnippet: String? = null
 )
 
 enum class VaultMediaFilter {
@@ -57,7 +84,7 @@ enum class VaultMediaFilter {
 
 /**
  * Prompts the user to pick an existing Encrypted Folder (or create a new one) when
- * moving files into an encrypted vault from anywhere in the File Manager.
+ * encrypting files into an encrypted vault from anywhere in the File Manager.
  */
 data class MoveToVaultPickerState(
     val itemsToEncrypt: List<FileManagerItem>,
@@ -77,11 +104,20 @@ data class CreateArchiveOptions(
 
 /**
  * Reusable in-app Folder / File Picker dialog state (never launches Android's system file picker).
+ * Supports Internal Storage, mounted removable USB drives, and SAF USB sources.
  */
 enum class InAppPickerMode {
     PICK_FOLDER,
     PICK_FILES_MULTI
 }
+
+data class InAppPickerEntry(
+    val pathOrUri: String,
+    val name: String,
+    val isDirectory: Boolean,
+    val sizeBytes: Long = 0L,
+    val mimeType: String = ""
+)
 
 sealed interface InAppPickerAction {
     data class DecryptVaultEntriesToFolder(
@@ -95,7 +131,8 @@ sealed interface InAppPickerAction {
     ) : InAppPickerAction
 
     data class AddFilesToVault(
-        val vaultLocation: VaultLocation
+        val vaultLocation: VaultLocation,
+        val targetSubpath: String = ""
     ) : InAppPickerAction
 
     data object AddFilesToActiveArchive : InAppPickerAction
@@ -108,8 +145,11 @@ data class InAppFolderPickerState(
     val currentDirPath: String,
     val rootPath: String,
     val rootLabel: String,
-    val directories: List<File> = emptyList(),
-    val files: List<File> = emptyList(),
+    val safSourceId: String? = null,
+    val safBreadcrumbs: List<Pair<String, String>> = emptyList(),
+    val directories: List<InAppPickerEntry> = emptyList(),
+    val files: List<InAppPickerEntry> = emptyList(),
     val selectedFilePaths: Set<String> = emptySet(),
+    val isLoading: Boolean = false,
     val action: InAppPickerAction
 )

@@ -3,15 +3,13 @@ package com.example.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -28,6 +26,7 @@ import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -51,6 +50,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.model.MediaSourceConfig
+import com.example.data.model.MediaSourceType
 import com.example.data.model.MountedStorageVolume
 import com.example.ui.theme.CinemaAmber
 import com.example.ui.theme.CinemaAmberContainer
@@ -66,17 +67,19 @@ import java.io.File
 
 /**
  * Pure in-app Folder & Multi-File Picker dialog (never launches Android's system file picker).
- * Supports navigating Internal Storage and all mounted USB drives, creating new folders inline,
- * picking a target folder (for vault decrypt or archive extract), or selecting multiple files
- * (to encrypt & move into a vault, or add into a ZIP archive).
+ * Supports navigating Internal Storage, mounted removable USB drives, and SAF USB sources,
+ * creating new folders inline, picking a target folder (for vault decrypt or archive extract),
+ * or selecting multiple files (to encrypt into a vault or add into a ZIP archive).
  */
 @Composable
 fun InAppFolderPickerDialog(
     state: InAppFolderPickerState,
     localRootPath: String,
     mountedVolumes: List<MountedStorageVolume>,
-    onNavigateDir: (String) -> Unit,
-    onSwitchVolume: (rootPath: String, label: String) -> Unit,
+    safStorageSources: List<MediaSourceConfig> = emptyList(),
+    onNavigateDir: (pathOrUri: String, displayName: String?) -> Unit,
+    onNavigateUp: () -> Unit,
+    onSwitchVolume: (rootPath: String, label: String, safSourceId: String?) -> Unit,
     onCreateFolder: (String) -> Unit,
     onToggleFile: (String) -> Unit,
     onConfirm: () -> Unit,
@@ -84,23 +87,36 @@ fun InAppFolderPickerDialog(
 ) {
     var showNewFolderDialog by remember { mutableStateOf(false) }
 
-    val currentDir = remember(state.currentDirPath) { File(state.currentDirPath) }
-    val rootDir = remember(state.rootPath) { File(state.rootPath) }
-    val canGoUp = remember(state.currentDirPath, state.rootPath) {
-        runCatching {
-            val curCan = currentDir.canonicalPath
-            val rootCan = rootDir.canonicalPath
-            curCan != rootCan && curCan.startsWith(rootCan)
-        }.getOrDefault(false)
+    val canGoUp = remember(state.currentDirPath, state.rootPath, state.safSourceId, state.safBreadcrumbs) {
+        if (state.safSourceId != null) {
+            state.safBreadcrumbs.size > 1
+        } else {
+            runCatching {
+                val curCan = File(state.currentDirPath).canonicalPath
+                val rootCan = File(state.rootPath).canonicalPath
+                curCan != rootCan && curCan.startsWith(rootCan)
+            }.getOrDefault(false)
+        }
     }
-    val relativePath = remember(state.currentDirPath, state.rootPath) {
-        val rel = state.currentDirPath.removePrefix(state.rootPath).trimStart('/')
-        if (rel.isEmpty()) state.rootLabel else "${state.rootLabel}/$rel"
+
+    val relativePath = remember(state.currentDirPath, state.rootPath, state.rootLabel, state.safSourceId, state.safBreadcrumbs) {
+        if (state.safSourceId != null) {
+            state.safBreadcrumbs.joinToString("/") { it.second }.ifBlank { state.rootLabel }
+        } else {
+            val rel = state.currentDirPath.removePrefix(state.rootPath).trimStart('/')
+            if (rel.isEmpty()) state.rootLabel else "${state.rootLabel}/$rel"
+        }
+    }
+
+    val eligibleSafSources = remember(safStorageSources) {
+        safStorageSources.filter {
+            it.type == MediaSourceType.USB_STORAGE || it.type == MediaSourceType.INTERNAL_STORAGE
+        }
     }
 
     val canConfirm = when (state.mode) {
-        InAppPickerMode.PICK_FOLDER -> true
-        InAppPickerMode.PICK_FILES_MULTI -> state.selectedFilePaths.isNotEmpty()
+        InAppPickerMode.PICK_FOLDER -> !state.isLoading
+        InAppPickerMode.PICK_FILES_MULTI -> !state.isLoading && state.selectedFilePaths.isNotEmpty()
     }
 
     AlertDialog(
@@ -138,12 +154,12 @@ fun InAppFolderPickerDialog(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // Volume switcher chips (Internal Storage + Mounted USB drives)
+                // Volume switcher chips (Internal Storage + Mounted USB drives + SAF USB sources)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     item {
                         FilterChip(
-                            selected = state.rootPath == localRootPath,
-                            onClick = { onSwitchVolume(localRootPath, "Dahili Depolama") },
+                            selected = state.safSourceId == null && state.rootPath == localRootPath,
+                            onClick = { onSwitchVolume(localRootPath, "Dahili Depolama", null) },
                             leadingIcon = {
                                 Icon(
                                     Icons.Rounded.PhoneAndroid,
@@ -161,8 +177,8 @@ fun InAppFolderPickerDialog(
                     }
                     items(mountedVolumes, key = { it.id }) { vol ->
                         FilterChip(
-                            selected = state.rootPath == vol.rootPath,
-                            onClick = { onSwitchVolume(vol.rootPath, vol.name) },
+                            selected = state.safSourceId == null && state.rootPath == vol.rootPath,
+                            onClick = { onSwitchVolume(vol.rootPath, vol.name, null) },
                             leadingIcon = {
                                 Icon(
                                     Icons.Rounded.Usb,
@@ -176,6 +192,25 @@ fun InAppFolderPickerDialog(
                                 selectedLabelColor = CinemaAmber
                             ),
                             modifier = Modifier.testTag("inapp_picker_vol_${vol.id}")
+                        )
+                    }
+                    items(eligibleSafSources, key = { "saf_${it.id}" }) { saf ->
+                        FilterChip(
+                            selected = state.safSourceId == saf.id,
+                            onClick = { onSwitchVolume(saf.treeUri, saf.name, saf.id) },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Rounded.Usb,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            label = { Text(saf.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = CinemaAmberContainer,
+                                selectedLabelColor = CinemaAmber
+                            ),
+                            modifier = Modifier.testTag("inapp_picker_saf_${saf.id}")
                         )
                     }
                 }
@@ -197,28 +232,65 @@ fun InAppFolderPickerDialog(
                     )
                 }
 
-                // Directory & File listing
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 180.dp, max = 320.dp)
-                        .testTag("inapp_picker_list"),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    if (canGoUp) {
-                        item(key = "__parent__") {
-                            Surface(
-                                onClick = {
-                                    currentDir.parentFile?.let { parent ->
-                                        onNavigateDir(parent.absolutePath)
+                if (state.isLoading) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 180.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(color = CinemaAmber, modifier = Modifier.size(28.dp))
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 180.dp, max = 320.dp)
+                            .testTag("inapp_picker_list"),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (canGoUp) {
+                            item(key = "__parent__") {
+                                Surface(
+                                    onClick = onNavigateUp,
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = ObsidianSurface,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("inapp_picker_up_row")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.ArrowUpward,
+                                            contentDescription = null,
+                                            tint = CinemaAmber,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                        Text(
+                                            text = ".. (Üst Klasör)",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
                                     }
-                                },
+                                }
+                            }
+                        }
+
+                        items(state.directories, key = { "dir_${it.pathOrUri}" }) { dir ->
+                            Surface(
+                                onClick = { onNavigateDir(dir.pathOrUri, dir.name) },
                                 shape = RoundedCornerShape(10.dp),
                                 color = ObsidianSurface,
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .testTag("inapp_picker_up_row")
+                                    .testTag("inapp_picker_dir_${dir.name}")
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
@@ -226,115 +298,84 @@ fun InAppFolderPickerDialog(
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.ArrowUpward,
+                                        imageVector = Icons.Rounded.Folder,
                                         contentDescription = null,
-                                        tint = CinemaAmber,
-                                        modifier = Modifier.size(20.dp)
+                                        tint = CloudCyan,
+                                        modifier = Modifier.size(22.dp)
                                     )
                                     Text(
-                                        text = ".. (Üst Klasör)",
+                                        text = dir.name,
                                         style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
                                     )
                                 }
                             }
                         }
-                    }
 
-                    items(state.directories, key = { "dir_${it.absolutePath}" }) { dir ->
-                        Surface(
-                            onClick = { onNavigateDir(dir.absolutePath) },
-                            shape = RoundedCornerShape(10.dp),
-                            color = ObsidianSurface,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("inapp_picker_dir_${dir.name}")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Folder,
-                                    contentDescription = null,
-                                    tint = CloudCyan,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                                Text(
-                                    text = dir.name,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                        }
-                    }
-
-                    if (state.mode == InAppPickerMode.PICK_FILES_MULTI) {
-                        items(state.files, key = { "file_${it.absolutePath}" }) { file ->
-                            val isSelected = file.absolutePath in state.selectedFilePaths
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = if (isSelected) ObsidianSurfaceHighest else ObsidianSurface,
-                                border = BorderStroke(
-                                    width = if (isSelected) 1.5.dp else 1.dp,
-                                    color = if (isSelected) CinemaAmber else MaterialTheme.colorScheme.outlineVariant
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable { onToggleFile(file.absolutePath) }
-                                    .testTag("inapp_picker_file_${file.name}")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        if (state.mode == InAppPickerMode.PICK_FILES_MULTI) {
+                            items(state.files, key = { "file_${it.pathOrUri}" }) { file ->
+                                val isSelected = file.pathOrUri in state.selectedFilePaths
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (isSelected) ObsidianSurfaceHighest else ObsidianSurface,
+                                    border = BorderStroke(
+                                        width = if (isSelected) 1.5.dp else 1.dp,
+                                        color = if (isSelected) CinemaAmber else MaterialTheme.colorScheme.outlineVariant
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { onToggleFile(file.pathOrUri) }
+                                        .testTag("inapp_picker_file_${file.name}")
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Description,
-                                        contentDescription = null,
-                                        tint = CinemaAmber,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = file.name,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Description,
+                                            contentDescription = null,
+                                            tint = CinemaAmber,
+                                            modifier = Modifier.size(20.dp)
                                         )
-                                        Text(
-                                            text = FormatUtils.formatFileSize(file.length()).ifEmpty { "0 B" },
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = file.name,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = FormatUtils.formatFileSize(file.sizeBytes).ifEmpty { "0 B" },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Icon(
+                                            imageVector = if (isSelected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                                            contentDescription = null,
+                                            tint = if (isSelected) CinemaAmber else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(20.dp)
                                         )
                                     }
-                                    Icon(
-                                        imageVector = if (isSelected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
-                                        contentDescription = null,
-                                        tint = if (isSelected) CinemaAmber else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(20.dp)
-                                    )
                                 }
                             }
                         }
-                    }
 
-                    if (state.directories.isEmpty() && (state.mode == InAppPickerMode.PICK_FOLDER || state.files.isEmpty())) {
-                        item {
-                            Text(
-                                text = "Bu klasörde alt öğe yok",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(vertical = 16.dp, horizontal = 8.dp)
-                            )
+                        if (state.directories.isEmpty() && (state.mode == InAppPickerMode.PICK_FOLDER || state.files.isEmpty())) {
+                            item {
+                                Text(
+                                    text = "Bu klasörde alt öğe yok",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(vertical = 16.dp, horizontal = 8.dp)
+                                )
+                            }
                         }
                     }
                 }

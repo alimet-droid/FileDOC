@@ -5,9 +5,14 @@ import android.app.Application
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.ImageDecoder
+import android.graphics.pdf.PdfRenderer
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
+import android.os.ParcelFileDescriptor
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.core.content.FileProvider
@@ -341,6 +346,12 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
 
     private val _moveToVaultPicker = MutableStateFlow<MoveToVaultPickerState?>(null)
     val moveToVaultPicker: StateFlow<MoveToVaultPickerState?> = _moveToVaultPicker.asStateFlow()
+
+    private val _pendingVaultEncryptConfirm = MutableStateFlow<PendingVaultEncryptionConfirmState?>(null)
+    val pendingVaultEncryptConfirm: StateFlow<PendingVaultEncryptionConfirmState?> = _pendingVaultEncryptConfirm.asStateFlow()
+
+    private val _discoveredVaults = MutableStateFlow<List<VaultLocation>>(emptyList())
+    val discoveredVaults: StateFlow<List<VaultLocation>> = _discoveredVaults.asStateFlow()
 
     private val _archiveSession = MutableStateFlow<ArchiveViewerSessionState?>(null)
     val archiveSession: StateFlow<ArchiveViewerSessionState?> = _archiveSession.asStateFlow()
@@ -1099,6 +1110,7 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
                     errorMessage = null
                 )
             }
+            refreshDiscoveredVaults()
             return
         }
 
@@ -3076,6 +3088,98 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
             state.activeSourceType == MediaSourceType.INTERNAL_STORAGE
     }
 
+    fun getVaultStorageTargets(): List<VaultStorageTarget> {
+        val targets = mutableListOf<VaultStorageTarget>()
+        val state = _browserState.value
+        val currentParentId = state.breadcrumbs.lastOrNull()?.id.orEmpty()
+        val currentTitle = state.breadcrumbs.lastOrNull()?.name.orEmpty()
+
+        // 1. Current browsed folder (if writable Local / mounted USB / SAF USB)
+        if (canCreateEncryptedFolderHere() && currentParentId.isNotBlank()) {
+            val isUsbCurrent = state.activeSourceType == MediaSourceType.USB_STORAGE ||
+                (state.activeSourceType == MediaSourceType.LOCAL_DEVICE_STORAGE &&
+                    _mountedRemovableVolumes.value.any { currentParentId.startsWith(it.rootPath) })
+            targets.add(
+                VaultStorageTarget(
+                    id = "current_folder",
+                    label = "Mevcut Klasör ($currentTitle)",
+                    subtitle = if (state.activeSourceType == MediaSourceType.LOCAL_DEVICE_STORAGE) {
+                        currentParentId
+                    } else {
+                        state.activeSourceName
+                    },
+                    sourceId = state.activeSourceId,
+                    sourceType = state.activeSourceType,
+                    parentPathOrUri = currentParentId,
+                    isUsb = isUsbCurrent
+                )
+            )
+        }
+
+        // 2. Primary Internal Storage root
+        if (targets.none { it.parentPathOrUri == localClient.rootPath }) {
+            targets.add(
+                VaultStorageTarget(
+                    id = "internal_root",
+                    label = "Dahili Depolama",
+                    subtitle = localClient.rootPath,
+                    sourceId = MediaSourceConfig.LOCAL_DEVICE_ID,
+                    sourceType = MediaSourceType.LOCAL_DEVICE_STORAGE,
+                    parentPathOrUri = localClient.rootPath,
+                    isUsb = false
+                )
+            )
+        }
+
+        // 3. Mounted removable USB drives / SD cards (/storage/<UUID>)
+        _mountedRemovableVolumes.value.forEach { vol ->
+            if (targets.none { it.parentPathOrUri == vol.rootPath }) {
+                targets.add(
+                    VaultStorageTarget(
+                        id = "usb_vol_${vol.id}",
+                        label = vol.name,
+                        subtitle = vol.rootPath,
+                        sourceId = vol.id,
+                        sourceType = MediaSourceType.LOCAL_DEVICE_STORAGE,
+                        parentPathOrUri = vol.rootPath,
+                        isUsb = true
+                    )
+                )
+            }
+        }
+
+        // 4. Connected SAF USB / folder sources
+        savedSources.value
+            .filter { it.type == MediaSourceType.USB_STORAGE || it.type == MediaSourceType.INTERNAL_STORAGE }
+            .forEach { src ->
+                if (targets.none { it.parentPathOrUri == src.treeUri }) {
+                    targets.add(
+                        VaultStorageTarget(
+                            id = "saf_${src.id}",
+                            label = src.name,
+                            subtitle = "USB / SAF Depolama",
+                            sourceId = src.id,
+                            sourceType = src.type,
+                            parentPathOrUri = src.treeUri,
+                            isUsb = true
+                        )
+                    )
+                }
+            }
+
+        return targets
+    }
+
+    fun refreshDiscoveredVaults() {
+        viewModelScope.launch {
+            _discoveredVaults.value = discoverAllAvailableVaults()
+        }
+    }
+
+    fun openDiscoveredVault(location: VaultLocation) {
+        openVaultLocation(location)
+    }
+
     fun setVaultGalleryView(isGallery: Boolean) {
         viewModelScope.launch { prefsStore.setVaultGalleryView(isGallery) }
     }
@@ -3084,37 +3188,89 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch { prefsStore.setVaultGridColumns(columns) }
     }
 
-    fun createEncryptedFolder(folderName: String, password: String, rememberPassword: Boolean = true) {
+    private suspend fun createVaultAtTarget(
+        folderName: String,
+        password: String,
+        target: VaultStorageTarget?
+    ): VaultLocation {
+        if (target != null) {
+            return when (target.sourceType) {
+                MediaSourceType.LOCAL_DEVICE_STORAGE -> {
+                    val parentDir = localClient.resolveSafeDir(target.parentPathOrUri.ifBlank { localClient.rootPath })
+                    val cleanLabel = target.label.removePrefix("Mevcut Klasör (").removeSuffix(")")
+                    vaultEngine.createLocalVault(
+                        parentDir = parentDir,
+                        vaultName = folderName,
+                        password = password,
+                        sourceId = target.sourceId,
+                        storageLabel = cleanLabel.ifBlank { "Dahili Depolama" }
+                    )
+                }
+                MediaSourceType.USB_STORAGE, MediaSourceType.INTERNAL_STORAGE -> {
+                    val src = findAllExternalSources().firstOrNull { it.id == target.sourceId }
+                        ?: throw IOException("USB kaynağı bulunamadı.")
+                    vaultEngine.createSafVault(src, target.parentPathOrUri, folderName, password)
+                }
+                else -> {
+                    vaultEngine.createLocalVault(
+                        parentDir = localClient.rootDir,
+                        vaultName = folderName,
+                        password = password,
+                        sourceId = MediaSourceConfig.LOCAL_DEVICE_ID,
+                        storageLabel = "Dahili Depolama"
+                    )
+                }
+            }
+        }
+
         val state = _browserState.value
-        if (!canCreateEncryptedFolderHere()) {
+        val parentId = state.breadcrumbs.lastOrNull()?.id.orEmpty()
+        return when (state.activeSourceType) {
+            MediaSourceType.LOCAL_DEVICE_STORAGE -> {
+                val parentDir = localClient.resolveSafeDir(parentId.ifBlank { localClient.rootPath })
+                vaultEngine.createLocalVault(
+                    parentDir = parentDir,
+                    vaultName = folderName,
+                    password = password,
+                    sourceId = state.activeSourceId,
+                    storageLabel = state.activeSourceName
+                )
+            }
+            MediaSourceType.USB_STORAGE, MediaSourceType.INTERNAL_STORAGE -> {
+                val src = findActiveExternalSource() ?: throw IOException("USB kaynağı bulunamadı.")
+                vaultEngine.createSafVault(src, parentId, folderName, password)
+            }
+            else -> {
+                vaultEngine.createLocalVault(
+                    parentDir = localClient.rootDir,
+                    vaultName = folderName,
+                    password = password,
+                    sourceId = MediaSourceConfig.LOCAL_DEVICE_ID,
+                    storageLabel = "Dahili Depolama"
+                )
+            }
+        }
+    }
+
+    fun createEncryptedFolder(
+        folderName: String,
+        password: String,
+        rememberPassword: Boolean = true,
+        target: VaultStorageTarget? = null
+    ) {
+        if (target == null && !canCreateEncryptedFolderHere()) {
             showMessage("Şifreli klasör yalnızca Dahili Depolama veya USB bellekte oluşturulabilir.")
             return
         }
-        val parentId = state.breadcrumbs.lastOrNull()?.id.orEmpty()
         viewModelScope.launch {
             try {
-                val location = when (state.activeSourceType) {
-                    MediaSourceType.LOCAL_DEVICE_STORAGE -> {
-                        val parentDir = localClient.resolveSafeDir(parentId.ifBlank { localClient.rootPath })
-                        vaultEngine.createLocalVault(
-                            parentDir = parentDir,
-                            vaultName = folderName,
-                            password = password,
-                            sourceId = state.activeSourceId,
-                            storageLabel = state.activeSourceName
-                        )
-                    }
-                    MediaSourceType.USB_STORAGE, MediaSourceType.INTERNAL_STORAGE -> {
-                        val src = findActiveExternalSource() ?: throw IOException("USB kaynağı bulunamadı.")
-                        vaultEngine.createSafVault(src, parentId, folderName, password)
-                    }
-                    else -> throw IOException("Bu kaynak şifreli klasör desteklemiyor.")
-                }
+                val location = createVaultAtTarget(folderName, password, target)
                 if (rememberPassword) {
                     val vaultKey = EncryptedDiskPasswordStore.buildVaultKey(location.folderPathOrUri)
                     diskPasswordStore.saveVaultPassword(vaultKey, password)
                 }
                 showMessage("Şifreli klasör oluşturuldu: ${location.name}")
+                refreshDiscoveredVaults()
                 refresh()
                 openVaultLocation(location)
             } catch (e: Exception) {
@@ -3125,19 +3281,27 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
 
     private fun openVaultLocation(
         location: VaultLocation,
-        pendingItemsToEncrypt: List<FileManagerItem> = emptyList()
+        pendingItemsToEncrypt: List<FileManagerItem> = emptyList(),
+        pendingDeleteOriginals: Boolean = false,
+        pendingTargetSubpath: String = ""
     ) {
         viewModelScope.launch {
-            val alreadyOpen = runCatching { vaultEngine.openAlreadyUnlockedVault(location) }.getOrNull()
+            val alreadyOpen = runCatching { vaultEngine.openAlreadyUnlockedVaultSnapshot(location) }.getOrNull()
             if (alreadyOpen != null) {
-                val (manifest, entries) = alreadyOpen
                 _vaultSession.value = UnlockedVaultSession(
                     location = location,
-                    manifest = manifest,
-                    entries = entries
+                    manifest = alreadyOpen.manifest,
+                    entries = alreadyOpen.entries,
+                    folders = alreadyOpen.folders,
+                    currentSubpath = pendingTargetSubpath
                 )
                 if (pendingItemsToEncrypt.isNotEmpty()) {
-                    encryptAndMoveItemsIntoVault(location, pendingItemsToEncrypt)
+                    encryptAndMoveItemsIntoVault(
+                        location = location,
+                        items = pendingItemsToEncrypt,
+                        deleteOriginals = pendingDeleteOriginals,
+                        targetSubpath = pendingTargetSubpath
+                    )
                 }
             } else {
                 val vaultKey = EncryptedDiskPasswordStore.buildVaultKey(location.folderPathOrUri)
@@ -3146,7 +3310,9 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
                     vaultKey = vaultKey,
                     hasSavedPassword = diskPasswordStore.hasVaultPassword(vaultKey),
                     biometricAvailable = BiometricAuthHelper.canAuthenticate(appContext),
-                    pendingItemsToEncrypt = pendingItemsToEncrypt
+                    pendingItemsToEncrypt = pendingItemsToEncrypt,
+                    pendingDeleteOriginals = pendingDeleteOriginals,
+                    pendingTargetSubpath = pendingTargetSubpath
                 )
             }
         }
@@ -3157,7 +3323,7 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
         _vaultUnlockPrompt.value = prompt.copy(isUnlocking = true, errorMessage = null)
         viewModelScope.launch {
             try {
-                val (manifest, entries) = vaultEngine.unlockVault(prompt.location, password)
+                val snap = vaultEngine.unlockVaultSnapshot(prompt.location, password)
                 val vaultKey = prompt.vaultKey.ifBlank {
                     EncryptedDiskPasswordStore.buildVaultKey(prompt.location.folderPathOrUri)
                 }
@@ -3167,11 +3333,18 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
                 _vaultUnlockPrompt.value = null
                 _vaultSession.value = UnlockedVaultSession(
                     location = prompt.location,
-                    manifest = manifest,
-                    entries = entries
+                    manifest = snap.manifest,
+                    entries = snap.entries,
+                    folders = snap.folders,
+                    currentSubpath = prompt.pendingTargetSubpath
                 )
                 if (prompt.pendingItemsToEncrypt.isNotEmpty()) {
-                    encryptAndMoveItemsIntoVault(prompt.location, prompt.pendingItemsToEncrypt)
+                    encryptAndMoveItemsIntoVault(
+                        location = prompt.location,
+                        items = prompt.pendingItemsToEncrypt,
+                        deleteOriginals = prompt.pendingDeleteOriginals,
+                        targetSubpath = prompt.pendingTargetSubpath
+                    )
                 }
             } catch (e: VaultWrongPasswordException) {
                 _vaultUnlockPrompt.value = prompt.copy(
@@ -3248,15 +3421,138 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
         _vaultSession.update { it?.copy(statusMessage = null) }
     }
 
+    // ---- Vault internal subfolder management ----
+
+    fun navigateVaultSubpath(subpath: String) {
+        _vaultSession.update { it?.copy(currentSubpath = subpath) }
+    }
+
+    fun createVaultSubfolder(folderName: String) {
+        val session = _vaultSession.value ?: return
+        viewModelScope.launch {
+            _vaultSession.update { it?.copy(isLoading = true) }
+            try {
+                val updated = vaultEngine.createVaultSubfolder(
+                    location = session.location,
+                    parentPath = session.currentSubpath,
+                    folderName = folderName
+                )
+                _vaultSession.update {
+                    it?.copy(
+                        entries = updated.entries,
+                        folders = updated.folders,
+                        isLoading = false,
+                        statusMessage = "Klasör oluşturuldu: $folderName"
+                    )
+                }
+            } catch (e: Exception) {
+                _vaultSession.update {
+                    it?.copy(
+                        isLoading = false,
+                        statusMessage = e.localizedMessage ?: "Klasör oluşturulamadı."
+                    )
+                }
+            }
+        }
+    }
+
+    fun renameVaultSubfolder(folderId: String, newName: String) {
+        val session = _vaultSession.value ?: return
+        viewModelScope.launch {
+            _vaultSession.update { it?.copy(isLoading = true) }
+            try {
+                val updated = vaultEngine.renameVaultSubfolder(session.location, folderId, newName)
+                _vaultSession.update {
+                    it?.copy(
+                        entries = updated.entries,
+                        folders = updated.folders,
+                        isLoading = false,
+                        statusMessage = "Klasör yeniden adlandırıldı: $newName"
+                    )
+                }
+            } catch (e: Exception) {
+                _vaultSession.update {
+                    it?.copy(
+                        isLoading = false,
+                        statusMessage = e.localizedMessage ?: "Klasör yeniden adlandırılamadı."
+                    )
+                }
+            }
+        }
+    }
+
+    fun deleteVaultSubfolder(folderFullPath: String) {
+        val session = _vaultSession.value ?: return
+        viewModelScope.launch {
+            _vaultSession.update { it?.copy(isLoading = true) }
+            try {
+                val updated = vaultEngine.deleteVaultSubfolder(session.location, folderFullPath)
+                val nextSubpath = if (session.currentSubpath == folderFullPath ||
+                    session.currentSubpath.startsWith("$folderFullPath/")
+                ) {
+                    folderFullPath.substringBeforeLast('/', missingDelimiterValue = "")
+                } else {
+                    session.currentSubpath
+                }
+                _vaultSession.update {
+                    it?.copy(
+                        entries = updated.entries,
+                        folders = updated.folders,
+                        currentSubpath = nextSubpath,
+                        isLoading = false,
+                        statusMessage = "Klasör silindi"
+                    )
+                }
+            } catch (e: Exception) {
+                _vaultSession.update {
+                    it?.copy(
+                        isLoading = false,
+                        statusMessage = e.localizedMessage ?: "Klasör silinemedi."
+                    )
+                }
+            }
+        }
+    }
+
+    fun moveVaultEntriesToSubfolder(entryIds: Set<String>, targetSubpath: String) {
+        val session = _vaultSession.value ?: return
+        if (entryIds.isEmpty()) return
+        viewModelScope.launch {
+            _vaultSession.update { it?.copy(isLoading = true) }
+            try {
+                val updated = vaultEngine.moveEntriesToSubfolder(session.location, entryIds, targetSubpath)
+                val destLabel = targetSubpath.ifBlank { session.manifest.name }
+                _vaultSession.update {
+                    it?.copy(
+                        entries = updated.entries,
+                        folders = updated.folders,
+                        isLoading = false,
+                        statusMessage = "${entryIds.size} dosya '$destLabel' klasörüne taşındı"
+                    )
+                }
+            } catch (e: Exception) {
+                _vaultSession.update {
+                    it?.copy(
+                        isLoading = false,
+                        statusMessage = e.localizedMessage ?: "Dosyalar taşınamadı."
+                    )
+                }
+            }
+        }
+    }
+
+    // ---- Encrypt & Move / Copy into Vault with explicit Delete-Originals prompt ----
+
     fun startMoveItemsToVault(items: List<FileManagerItem>) {
         val eligible = items.filter { !it.isEncryptedVault && !it.isReadOnly }
         if (eligible.isEmpty()) {
-            showMessage("Şifreli klasöre taşımak için yazılabilir dosya seçin.")
+            showMessage("Şifreli klasöre eklemek için yazılabilir dosya seçin.")
             return
         }
         _moveToVaultPicker.value = MoveToVaultPickerState(itemsToEncrypt = eligible, isLoading = true)
         viewModelScope.launch {
             val discovered = discoverAllAvailableVaults()
+            _discoveredVaults.value = discovered
             _moveToVaultPicker.update { cur ->
                 cur?.copy(discoveredVaults = discovered, isLoading = false)
             }
@@ -3271,62 +3567,67 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
         val pending = _moveToVaultPicker.value?.itemsToEncrypt.orEmpty()
         _moveToVaultPicker.value = null
         if (pending.isEmpty()) return
-        openVaultLocation(location, pendingItemsToEncrypt = pending)
+        // Explicitly ask the user whether original files should be deleted or kept
+        _pendingVaultEncryptConfirm.value = PendingVaultEncryptionConfirmState(
+            location = location,
+            items = pending,
+            targetSubpath = ""
+        )
     }
 
-    fun createVaultAndMovePending(folderName: String, password: String, rememberPassword: Boolean = true) {
+    fun createVaultAndMovePending(
+        folderName: String,
+        password: String,
+        rememberPassword: Boolean = true,
+        target: VaultStorageTarget? = null
+    ) {
         val pending = _moveToVaultPicker.value?.itemsToEncrypt.orEmpty()
-        val state = _browserState.value
         _moveToVaultPicker.value = null
-        val parentId = state.breadcrumbs.lastOrNull()?.id.orEmpty()
         viewModelScope.launch {
             try {
-                val location = when (state.activeSourceType) {
-                    MediaSourceType.LOCAL_DEVICE_STORAGE -> {
-                        val parentDir = localClient.resolveSafeDir(parentId.ifBlank { localClient.rootPath })
-                        vaultEngine.createLocalVault(
-                            parentDir = parentDir,
-                            vaultName = folderName,
-                            password = password,
-                            sourceId = state.activeSourceId,
-                            storageLabel = state.activeSourceName
-                        )
-                    }
-                    MediaSourceType.USB_STORAGE, MediaSourceType.INTERNAL_STORAGE -> {
-                        val src = findActiveExternalSource() ?: throw IOException("USB kaynağı bulunamadı.")
-                        vaultEngine.createSafVault(src, parentId, folderName, password)
-                    }
-                    else -> {
-                        // Fallback: create encrypted folder in Internal Storage root
-                        vaultEngine.createLocalVault(
-                            parentDir = localClient.rootDir,
-                            vaultName = folderName,
-                            password = password,
-                            sourceId = MediaSourceConfig.LOCAL_DEVICE_ID,
-                            storageLabel = "Dahili Depolama"
-                        )
-                    }
-                }
+                val location = createVaultAtTarget(folderName, password, target)
                 if (rememberPassword) {
                     val vaultKey = EncryptedDiskPasswordStore.buildVaultKey(location.folderPathOrUri)
                     diskPasswordStore.saveVaultPassword(vaultKey, password)
                 }
-                val unlocked = vaultEngine.openAlreadyUnlockedVault(location)
+                val unlocked = vaultEngine.openAlreadyUnlockedVaultSnapshot(location)
                 if (unlocked != null) {
                     _vaultSession.value = UnlockedVaultSession(
                         location = location,
-                        manifest = unlocked.first,
-                        entries = unlocked.second
+                        manifest = unlocked.manifest,
+                        entries = unlocked.entries,
+                        folders = unlocked.folders
                     )
                 }
-                if (pending.isNotEmpty()) {
-                    encryptAndMoveItemsIntoVault(location, pending)
-                }
+                refreshDiscoveredVaults()
                 refresh()
+                if (pending.isNotEmpty()) {
+                    // Explicitly ask whether originals should be deleted or kept
+                    _pendingVaultEncryptConfirm.value = PendingVaultEncryptionConfirmState(
+                        location = location,
+                        items = pending,
+                        targetSubpath = ""
+                    )
+                }
             } catch (e: Exception) {
                 showMessage(e.localizedMessage ?: "Şifreli klasör oluşturulamadı.")
             }
         }
+    }
+
+    fun confirmPendingVaultEncryption(deleteOriginals: Boolean) {
+        val pending = _pendingVaultEncryptConfirm.value ?: return
+        _pendingVaultEncryptConfirm.value = null
+        openVaultLocation(
+            location = pending.location,
+            pendingItemsToEncrypt = pending.items,
+            pendingDeleteOriginals = deleteOriginals,
+            pendingTargetSubpath = pending.targetSubpath
+        )
+    }
+
+    fun dismissPendingVaultEncryption() {
+        _pendingVaultEncryptConfirm.value = null
     }
 
     private suspend fun discoverAllAvailableVaults(): List<VaultLocation> = withContext(Dispatchers.IO) {
@@ -3337,7 +3638,7 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
         }
         val localVaults = vaultEngine.discoverLocalVaults(roots, maxDepth = 3)
 
-        // Also check top-level folders of connected SAF USB sources
+        // Also check folders of connected SAF USB sources
         val safVaults = mutableListOf<VaultLocation>()
         savedSources.value
             .filter { it.type == MediaSourceType.USB_STORAGE || it.type == MediaSourceType.INTERNAL_STORAGE }
@@ -3345,7 +3646,7 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
                 runCatching {
                     val listing = usbClient.listDirectory(src, src.treeUri, SortOrder.NAME_ASC)
                     listing.folders.forEach { f ->
-                        if (vaultEngine.isSafFolderVault(src, f.id)) {
+                        if (f.isEncryptedVault || vaultEngine.isSafFolderVault(src, f.id)) {
                             safVaults.add(
                                 VaultLocation(
                                     id = f.id,
@@ -3364,18 +3665,25 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     /**
-     * Encrypts each selected file into the target Encrypted Folder (Vault), stores its exact
-     * original path/source in the encrypted index, and deletes the original file from disk.
+     * Encrypts each selected file (or directory tree) into the target Encrypted Folder (Vault),
+     * stores its exact original path/source in the encrypted index, and deletes originals ONLY
+     * when [deleteOriginals] is true.
      */
     fun encryptAndMoveItemsIntoVault(
         location: VaultLocation,
-        items: List<FileManagerItem>
+        items: List<FileManagerItem>,
+        deleteOriginals: Boolean,
+        targetSubpath: String = ""
     ) {
         viewModelScope.launch {
             _vaultSession.update { it?.copy(isLoading = true) }
             try {
-                var movedFiles = 0
+                var encryptedFiles = 0
+                val baseSubpath = targetSubpath.trim().trim('/')
                 withContext(Dispatchers.IO) {
+                    if (baseSubpath.isNotBlank()) {
+                        vaultEngine.ensureVaultSubpathChain(location, baseSubpath)
+                    }
                     items.forEach { item ->
                         if (item.sourceType == MediaSourceType.LOCAL_DEVICE_STORAGE) {
                             val file = localClient.resolveSafeDir(item.nativeId)
@@ -3383,8 +3691,19 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
                                 return@forEach
                             }
                             if (file.isDirectory) {
+                                val rootFolderSub = if (baseSubpath.isBlank()) file.name else "$baseSubpath/${file.name}"
+                                vaultEngine.ensureVaultSubpathChain(location, rootFolderSub)
                                 val allFiles = file.walkTopDown().filter { it.isFile }.toList()
                                 allFiles.forEach { child ->
+                                    val relParent = runCatching {
+                                        child.parentFile?.relativeTo(file)?.path?.replace('\\', '/').orEmpty()
+                                    }.getOrDefault("")
+                                    val entrySub = if (relParent.isBlank() || relParent == ".") {
+                                        rootFolderSub
+                                    } else {
+                                        "$rootFolderSub/$relParent"
+                                    }
+                                    vaultEngine.ensureVaultSubpathChain(location, entrySub)
                                     val mime = MediaFileClassifier.guessMimeType(child.name, "application/octet-stream")
                                     child.inputStream().use { input ->
                                         vaultEngine.encryptStreamIntoVault(
@@ -3396,16 +3715,18 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
                                             originalSourceType = MediaSourceType.LOCAL_DEVICE_STORAGE,
                                             originalParentPath = child.parentFile?.absolutePath ?: item.parentFolderId.orEmpty(),
                                             originalFullPath = child.absolutePath,
-                                            inputStream = input
+                                            inputStream = input,
+                                            vaultSubpath = entrySub
                                         )
                                     }
-                                    if (!child.delete()) {
+                                    if (deleteOriginals && !child.delete()) {
                                         throw IOException("Şifrelendi ancak kaynak dosya silinemedi: ${child.name}")
                                     }
-                                    movedFiles++
+                                    encryptedFiles++
                                 }
-                                // Clean up emptied directory tree
-                                file.deleteRecursively()
+                                if (deleteOriginals) {
+                                    file.deleteRecursively()
+                                }
                             } else if (file.isFile) {
                                 file.inputStream().use { input ->
                                     vaultEngine.encryptStreamIntoVault(
@@ -3417,13 +3738,14 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
                                         originalSourceType = MediaSourceType.LOCAL_DEVICE_STORAGE,
                                         originalParentPath = file.parentFile?.absolutePath ?: item.parentFolderId.orEmpty(),
                                         originalFullPath = file.absolutePath,
-                                        inputStream = input
+                                        inputStream = input,
+                                        vaultSubpath = baseSubpath
                                     )
                                 }
-                                if (!file.delete()) {
+                                if (deleteOriginals && !file.delete()) {
                                     throw IOException("Şifrelendi ancak kaynak dosya silinemedi: ${file.name}")
                                 }
-                                movedFiles++
+                                encryptedFiles++
                             }
                         } else if (!item.isDirectory) {
                             val bytes = fileTransferEngine.readItemBytes(item)
@@ -3437,27 +3759,37 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
                                     originalSourceType = item.sourceType,
                                     originalParentPath = item.parentFolderId.orEmpty(),
                                     originalFullPath = item.nativeId,
-                                    inputStream = input
+                                    inputStream = input,
+                                    vaultSubpath = baseSubpath
                                 )
                             }
-                            // Delete original from source after verified encryption
-                            fileTransferEngine.deleteItems(listOf(item)) { _, _, _ -> }
-                            movedFiles++
+                            if (deleteOriginals) {
+                                fileTransferEngine.deleteItems(listOf(item)) { _, _, _ -> }
+                            }
+                            encryptedFiles++
                         }
                     }
                 }
                 clearSelection()
-                val refreshed = vaultEngine.openAlreadyUnlockedVault(location)
+                val statusMsg = if (deleteOriginals) {
+                    "$encryptedFiles dosya şifrelendi ve orijinal konumundan silindi"
+                } else {
+                    "$encryptedFiles dosya şifrelendi (orijinal dosyalar korundu)"
+                }
+                val refreshed = vaultEngine.openAlreadyUnlockedVaultSnapshot(location)
                 if (refreshed != null) {
+                    val curSub = _vaultSession.value?.currentSubpath ?: baseSubpath
                     _vaultSession.value = UnlockedVaultSession(
                         location = location,
-                        manifest = refreshed.first,
-                        entries = refreshed.second,
+                        manifest = refreshed.manifest,
+                        entries = refreshed.entries,
+                        folders = refreshed.folders,
+                        currentSubpath = curSub,
                         isLoading = false,
-                        statusMessage = "$movedFiles dosya şifrelendi ve orijinal konumundan silindi"
+                        statusMessage = statusMsg
                     )
                 }
-                showMessage("$movedFiles dosya şifreli klasöre taşındı")
+                showMessage(statusMsg)
                 refresh()
             } catch (e: Exception) {
                 _vaultSession.update {
@@ -3524,14 +3856,16 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
                         restoredCount++
                     }
                 }
-                val refreshed = vaultEngine.openAlreadyUnlockedVault(session.location)
+                val refreshed = vaultEngine.openAlreadyUnlockedVaultSnapshot(session.location)
                 if (refreshed != null) {
                     _vaultSession.value = UnlockedVaultSession(
                         location = session.location,
-                        manifest = refreshed.first,
-                        entries = refreshed.second,
+                        manifest = refreshed.manifest,
+                        entries = refreshed.entries,
+                        folders = refreshed.folders,
+                        currentSubpath = session.currentSubpath,
                         isLoading = false,
-                        statusMessage = "$restoredCount dosya şifresi çözülerek orijinal konumuna geri yüklendi"
+                        statusMessage = "$restoredCount dosya şifresi çözülerek ana/orijinal konumuna geri alındı"
                     )
                 }
                 refresh()
@@ -3553,7 +3887,7 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
         if (entries.isEmpty()) return
         openInAppPicker(
             mode = InAppPickerMode.PICK_FOLDER,
-            title = "Şifresi Çözülecek Hedef Klasörü Seçin",
+            title = "Şifresi Çözülecek Hedef Yolu Seçin",
             confirmLabel = "Buraya Çıkar",
             action = InAppPickerAction.DecryptVaultEntriesToFolder(entries, removeFromVault)
         )
@@ -3563,9 +3897,12 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
         val session = _vaultSession.value ?: return
         openInAppPicker(
             mode = InAppPickerMode.PICK_FILES_MULTI,
-            title = "Şifreli Klasöre Taşınacak Dosyaları Seçin",
-            confirmLabel = "Şifrele ve Taşı",
-            action = InAppPickerAction.AddFilesToVault(session.location)
+            title = "Şifrelenecek Dosyaları Seçin",
+            confirmLabel = "Devam Et",
+            action = InAppPickerAction.AddFilesToVault(
+                vaultLocation = session.location,
+                targetSubpath = session.currentSubpath
+            )
         )
     }
 
@@ -3627,10 +3964,18 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
         val session = _vaultSession.value ?: return
         val isImg = MediaFileClassifier.isImage(entry.originalName, entry.mimeType)
         val isVid = MediaFileClassifier.isVideo(entry.originalName, entry.mimeType)
-        if (!isImg && !isVid) return
+        val ext = MediaFileClassifier.extensionOf(entry.originalName).lowercase()
+        val isPdf = ext == "pdf" || entry.mimeType.equals("application/pdf", ignoreCase = true)
+        val isPlainText = ext in setOf("txt", "md", "markdown", "json", "csv", "xml", "log", "ini", "yaml", "yml", "kt", "java", "py", "js", "ts", "html", "css") ||
+            entry.mimeType.startsWith("text/", ignoreCase = true)
+        if (!isImg && !isVid && !isPdf && !isPlainText) return
 
         val existing = _vaultThumbnails.value[entry.entryId]
-        if (existing != null && File(existing.localFilePath).isFile) return
+        if (existing != null &&
+            ((existing.localFilePath != null && File(existing.localFilePath).isFile) || !existing.textSnippet.isNullOrBlank())
+        ) {
+            return
+        }
         if (activeVaultThumbJobs[entry.entryId]?.isActive == true) return
 
         val job = viewModelScope.launch(Dispatchers.IO) {
@@ -3638,8 +3983,8 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
                 val activeSession = _vaultSession.value ?: return@withPermit
                 if (activeSession.location.folderPathOrUri != session.location.folderPathOrUri) return@withPermit
                 val thumbFile = vaultThumbFileFor(activeSession, entry)
-                if (thumbFile.isFile && thumbFile.length() > 0L) {
-                    _vaultThumbnails.update { it + (entry.entryId to VaultThumbInfo(thumbFile.absolutePath)) }
+                if (!isPlainText && thumbFile.isFile && thumbFile.length() > 0L) {
+                    _vaultThumbnails.update { it + (entry.entryId to VaultThumbInfo(localFilePath = thumbFile.absolutePath)) }
                     return@withPermit
                 }
                 try {
@@ -3647,46 +3992,89 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
                     if (!tempFile.isFile || tempFile.length() == 0L) {
                         vaultEngine.decryptEntryToFile(activeSession.location, entry, tempFile)
                     }
-                    if (isImg) {
-                        val decoded = decodeDownsampledBitmap(tempFile, maxEdgePx = 420)
-                        if (decoded != null) {
-                            FileOutputStream(thumbFile).use { out ->
-                                decoded.compress(Bitmap.CompressFormat.JPEG, 82, out)
-                            }
-                            decoded.recycle()
-                            _vaultThumbnails.update { it + (entry.entryId to VaultThumbInfo(thumbFile.absolutePath)) }
-                        }
-                    } else if (isVid) {
-                        val retriever = MediaMetadataRetriever()
-                        try {
-                            retriever.setDataSource(tempFile.absolutePath)
-                            val durMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
-                            val preferredSec = videoThumbnailSeconds.value
-                            val frameTimeUs = if (preferredSec > 0) {
-                                val reqUs = preferredSec.toLong() * 1_000_000L
-                                if (durMs != null && durMs > 1_000L) {
-                                    minOf(reqUs, (durMs - 500L).coerceAtLeast(0L) * 1_000L)
-                                } else {
-                                    reqUs
-                                }
-                            } else {
-                                if (durMs != null && durMs > 2_000L) (durMs * 1000L / 5L).coerceAtMost(8_000_000L) else 0L
-                            }
-                            val rawFrame = retriever.getFrameAtTime(frameTimeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                                ?: retriever.getFrameAtTime(0L)
-                            if (rawFrame != null) {
-                                val scaled = scaleBitmapMaxEdge(rawFrame, maxEdgePx = 420)
+                    when {
+                        isImg -> {
+                            val decoded = decodeDownsampledBitmap(tempFile, maxEdgePx = 480)
+                            if (decoded != null) {
                                 FileOutputStream(thumbFile).use { out ->
-                                    scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
+                                    decoded.compress(Bitmap.CompressFormat.JPEG, 85, out)
                                 }
-                                if (scaled !== rawFrame) scaled.recycle()
-                                rawFrame.recycle()
+                                decoded.recycle()
                                 _vaultThumbnails.update {
-                                    it + (entry.entryId to VaultThumbInfo(thumbFile.absolutePath, durMs))
+                                    it + (entry.entryId to VaultThumbInfo(localFilePath = thumbFile.absolutePath))
                                 }
                             }
-                        } finally {
-                            runCatching { retriever.release() }
+                        }
+                        isVid -> {
+                            val retriever = MediaMetadataRetriever()
+                            try {
+                                retriever.setDataSource(tempFile.absolutePath)
+                                val durMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
+                                val preferredSec = videoThumbnailSeconds.value
+                                val frameTimeUs = if (preferredSec > 0) {
+                                    val reqUs = preferredSec.toLong() * 1_000_000L
+                                    if (durMs != null && durMs > 1_000L) {
+                                        minOf(reqUs, (durMs - 500L).coerceAtLeast(0L) * 1_000L)
+                                    } else {
+                                        reqUs
+                                    }
+                                } else {
+                                    if (durMs != null && durMs > 2_000L) (durMs * 1000L / 5L).coerceAtMost(8_000_000L) else 0L
+                                }
+                                val rawFrame = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                                    runCatching {
+                                        retriever.getScaledFrameAtTime(
+                                            frameTimeUs,
+                                            MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                                            480,
+                                            480
+                                        )
+                                    }.getOrNull()
+                                } else {
+                                    null
+                                } ?: retriever.getFrameAtTime(frameTimeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                                    ?: retriever.getFrameAtTime(frameTimeUs, MediaMetadataRetriever.OPTION_CLOSEST)
+                                    ?: retriever.getFrameAtTime(0L)
+                                if (rawFrame != null) {
+                                    val scaled = scaleBitmapMaxEdge(rawFrame, maxEdgePx = 480)
+                                    FileOutputStream(thumbFile).use { out ->
+                                        scaled.compress(Bitmap.CompressFormat.JPEG, 85, out)
+                                    }
+                                    if (scaled !== rawFrame) scaled.recycle()
+                                    rawFrame.recycle()
+                                    _vaultThumbnails.update {
+                                        it + (entry.entryId to VaultThumbInfo(localFilePath = thumbFile.absolutePath, durationMillis = durMs))
+                                    }
+                                }
+                            } finally {
+                                runCatching { retriever.release() }
+                            }
+                        }
+                        isPdf -> {
+                            val bmp = renderPdfFirstPageBitmap(tempFile, maxEdgePx = 480)
+                            if (bmp != null) {
+                                FileOutputStream(thumbFile).use { out ->
+                                    bmp.compress(Bitmap.CompressFormat.JPEG, 85, out)
+                                }
+                                bmp.recycle()
+                                _vaultThumbnails.update {
+                                    it + (entry.entryId to VaultThumbInfo(localFilePath = thumbFile.absolutePath))
+                                }
+                            }
+                        }
+                        isPlainText -> {
+                            val snippet = runCatching {
+                                tempFile.bufferedReader(Charsets.UTF_8).use { reader ->
+                                    val buf = CharArray(320)
+                                    val read = reader.read(buf)
+                                    if (read > 0) String(buf, 0, read).trim() else ""
+                                }
+                            }.getOrDefault("")
+                            if (snippet.isNotBlank()) {
+                                _vaultThumbnails.update {
+                                    it + (entry.entryId to VaultThumbInfo(textSnippet = snippet))
+                                }
+                            }
                         }
                     }
                 } catch (_: Exception) {
@@ -3699,7 +4087,50 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
         activeVaultThumbJobs[entry.entryId] = job
     }
 
+    private fun renderPdfFirstPageBitmap(pdfFile: File, maxEdgePx: Int): Bitmap? {
+        return runCatching {
+            ParcelFileDescriptor.open(pdfFile, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                PdfRenderer(pfd).use { renderer ->
+                    if (renderer.pageCount <= 0) return@use null
+                    renderer.openPage(0).use { page ->
+                        val pageW = page.width.coerceAtLeast(1)
+                        val pageH = page.height.coerceAtLeast(1)
+                        val scale = maxEdgePx.toFloat() / maxOf(pageW, pageH).toFloat()
+                        val w = (pageW * scale).toInt().coerceAtLeast(1)
+                        val h = (pageH * scale).toInt().coerceAtLeast(1)
+                        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                        val canvas = Canvas(bmp)
+                        canvas.drawColor(Color.WHITE)
+                        page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                        bmp
+                    }
+                }
+            }
+        }.getOrNull()
+    }
+
     private fun decodeDownsampledBitmap(file: File, maxEdgePx: Int): Bitmap? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val decoded = runCatching {
+                val source = ImageDecoder.createSource(file)
+                ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                    decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                    val w = info.size.width
+                    val h = info.size.height
+                    if (w > 0 && h > 0) {
+                        val maxSide = maxOf(w, h)
+                        if (maxSide > maxEdgePx) {
+                            val ratio = maxEdgePx.toFloat() / maxSide.toFloat()
+                            decoder.setTargetSize(
+                                (w * ratio).toInt().coerceAtLeast(1),
+                                (h * ratio).toInt().coerceAtLeast(1)
+                            )
+                        }
+                    }
+                }
+            }.getOrNull()
+            if (decoded != null) return decoded
+        }
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.absolutePath, bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
@@ -3846,12 +4277,13 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
                         val thumbUpdates = buildMap<String, ThumbnailState> {
                             allVideos.forEach { vEntry ->
                                 val t = _vaultThumbnails.value[vEntry.entryId]
-                                if (t != null && File(t.localFilePath).isFile) {
+                                val thumbPath = t?.localFilePath
+                                if (thumbPath != null && File(thumbPath).isFile) {
                                     val stableId = MediaFileClassifier.safeStableId("vaultv", vEntry.entryId)
                                     put(
                                         stableId,
                                         ThumbnailState.Ready(
-                                            localFilePath = t.localFilePath,
+                                            localFilePath = thumbPath,
                                             source = ThumbnailSource.EXTRACTED_FRAME,
                                             extractedDurationMillis = t.durationMillis
                                         )
@@ -3883,12 +4315,13 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
                         val thumbUpdates = buildMap<String, ThumbnailState> {
                             allImages.forEach { iEntry ->
                                 val t = _vaultThumbnails.value[iEntry.entryId]
-                                if (t != null && File(t.localFilePath).isFile) {
+                                val thumbPath = t?.localFilePath
+                                if (thumbPath != null && File(thumbPath).isFile) {
                                     val stableId = MediaFileClassifier.safeStableId("vaulti", iEntry.entryId)
                                     put(
                                         stableId,
                                         ThumbnailState.Ready(
-                                            localFilePath = t.localFilePath,
+                                            localFilePath = thumbPath,
                                             source = ThumbnailSource.EXTRACTED_FRAME
                                         )
                                     )
@@ -4363,6 +4796,8 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
             rootPath = rootPath,
             rootLabel = "Dahili Depolama",
             dirPath = rootPath,
+            safSourceId = null,
+            safBreadcrumbs = emptyList(),
             selected = emptySet(),
             action = action
         )
@@ -4375,40 +4810,123 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
         rootPath: String,
         rootLabel: String,
         dirPath: String,
+        safSourceId: String?,
+        safBreadcrumbs: List<Pair<String, String>>,
         selected: Set<String>,
         action: InAppPickerAction
     ) {
+        _inAppPickerState.value = InAppFolderPickerState(
+            mode = mode,
+            title = title,
+            confirmLabel = confirmLabel,
+            currentDirPath = dirPath,
+            rootPath = rootPath,
+            rootLabel = rootLabel,
+            safSourceId = safSourceId,
+            safBreadcrumbs = safBreadcrumbs,
+            selectedFilePaths = selected,
+            isLoading = true,
+            action = action
+        )
         viewModelScope.launch(Dispatchers.IO) {
-            val dir = runCatching { localClient.resolveSafeDir(dirPath) }.getOrElse { localClient.rootDir }
-            val children = dir.listFiles().orEmpty()
-                .filter { showHiddenFiles.value || !it.name.startsWith(".") }
-            val dirs = children
-                .filter { it.isDirectory && !vaultEngine.isLocalVaultDirectory(it) }
-                .sortedBy { it.name.lowercase() }
-            val files = if (mode == InAppPickerMode.PICK_FILES_MULTI) {
-                children.filter { it.isFile }.sortedBy { it.name.lowercase() }
+            if (safSourceId != null) {
+                val src = findAllExternalSources().firstOrNull { it.id == safSourceId }
+                if (src == null) {
+                    withContext(Dispatchers.Main) {
+                        showMessage("USB kaynağı bulunamadı.")
+                        _inAppPickerState.update { it?.copy(isLoading = false) }
+                    }
+                    return@launch
+                }
+                val listing = runCatching {
+                    usbClient.listDirectory(src, dirPath, SortOrder.NAME_ASC)
+                }.getOrNull()
+                val dirs = listing?.folders.orEmpty()
+                    .filter { !it.isEncryptedVault }
+                    .map { InAppPickerEntry(pathOrUri = it.id, name = it.name, isDirectory = true) }
+                val files = if (mode == InAppPickerMode.PICK_FILES_MULTI && listing != null) {
+                    buildList {
+                        listing.videos.forEach {
+                            add(InAppPickerEntry(it.nativeId ?: it.customStreamUrl.orEmpty(), it.name, false, it.sizeBytes, it.mimeType))
+                        }
+                        listing.images.forEach {
+                            add(InAppPickerEntry(it.nativeId ?: it.customMediaUrl.orEmpty(), it.name, false, it.sizeBytes, it.mimeType))
+                        }
+                        listing.documents.forEach {
+                            add(InAppPickerEntry(it.remotePathOrUrl.orEmpty().ifBlank { it.id }, it.name, false, it.sizeBytes, it.mimeType))
+                        }
+                    }.sortedBy { it.name.lowercase() }
+                } else {
+                    emptyList()
+                }
+                withContext(Dispatchers.Main) {
+                    _inAppPickerState.value = InAppFolderPickerState(
+                        mode = mode,
+                        title = title,
+                        confirmLabel = confirmLabel,
+                        currentDirPath = dirPath,
+                        rootPath = rootPath,
+                        rootLabel = rootLabel,
+                        safSourceId = safSourceId,
+                        safBreadcrumbs = safBreadcrumbs.ifEmpty { listOf(rootPath to rootLabel) },
+                        directories = dirs,
+                        files = files,
+                        selectedFilePaths = selected,
+                        isLoading = false,
+                        action = action
+                    )
+                }
             } else {
-                emptyList()
-            }
-            withContext(Dispatchers.Main) {
-                _inAppPickerState.value = InAppFolderPickerState(
-                    mode = mode,
-                    title = title,
-                    confirmLabel = confirmLabel,
-                    currentDirPath = dir.absolutePath,
-                    rootPath = rootPath,
-                    rootLabel = rootLabel,
-                    directories = dirs,
-                    files = files,
-                    selectedFilePaths = selected,
-                    action = action
-                )
+                val dir = runCatching { localClient.resolveSafeDir(dirPath) }.getOrElse { localClient.rootDir }
+                val children = dir.listFiles().orEmpty()
+                    .filter { showHiddenFiles.value || !it.name.startsWith(".") }
+                val dirs = children
+                    .filter { it.isDirectory && !vaultEngine.isLocalVaultDirectory(it) }
+                    .sortedBy { it.name.lowercase() }
+                    .map { InAppPickerEntry(pathOrUri = it.absolutePath, name = it.name, isDirectory = true) }
+                val files = if (mode == InAppPickerMode.PICK_FILES_MULTI) {
+                    children.filter { it.isFile }
+                        .sortedBy { it.name.lowercase() }
+                        .map {
+                            InAppPickerEntry(
+                                pathOrUri = it.absolutePath,
+                                name = it.name,
+                                isDirectory = false,
+                                sizeBytes = it.length(),
+                                mimeType = MediaFileClassifier.guessMimeType(it.name, "application/octet-stream")
+                            )
+                        }
+                } else {
+                    emptyList()
+                }
+                withContext(Dispatchers.Main) {
+                    _inAppPickerState.value = InAppFolderPickerState(
+                        mode = mode,
+                        title = title,
+                        confirmLabel = confirmLabel,
+                        currentDirPath = dir.absolutePath,
+                        rootPath = rootPath,
+                        rootLabel = rootLabel,
+                        safSourceId = null,
+                        safBreadcrumbs = emptyList(),
+                        directories = dirs,
+                        files = files,
+                        selectedFilePaths = selected,
+                        isLoading = false,
+                        action = action
+                    )
+                }
             }
         }
     }
 
-    fun navigateInAppPicker(dirPath: String) {
+    fun navigateInAppPicker(dirPath: String, displayName: String? = null) {
         val cur = _inAppPickerState.value ?: return
+        val nextCrumbs = if (cur.safSourceId != null) {
+            cur.safBreadcrumbs + (dirPath to (displayName ?: "Klasör"))
+        } else {
+            emptyList()
+        }
         loadInAppPickerDir(
             mode = cur.mode,
             title = cur.title,
@@ -4416,12 +4934,38 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
             rootPath = cur.rootPath,
             rootLabel = cur.rootLabel,
             dirPath = dirPath,
+            safSourceId = cur.safSourceId,
+            safBreadcrumbs = nextCrumbs,
             selected = cur.selectedFilePaths,
             action = cur.action
         )
     }
 
-    fun switchInAppPickerVolume(rootPath: String, label: String) {
+    fun navigateUpInAppPicker() {
+        val cur = _inAppPickerState.value ?: return
+        if (cur.safSourceId != null) {
+            if (cur.safBreadcrumbs.size <= 1) return
+            val trimmed = cur.safBreadcrumbs.dropLast(1)
+            val parent = trimmed.last()
+            loadInAppPickerDir(
+                mode = cur.mode,
+                title = cur.title,
+                confirmLabel = cur.confirmLabel,
+                rootPath = cur.rootPath,
+                rootLabel = cur.rootLabel,
+                dirPath = parent.first,
+                safSourceId = cur.safSourceId,
+                safBreadcrumbs = trimmed,
+                selected = cur.selectedFilePaths,
+                action = cur.action
+            )
+        } else {
+            val parent = File(cur.currentDirPath).parentFile ?: return
+            navigateInAppPicker(parent.absolutePath)
+        }
+    }
+
+    fun switchInAppPickerVolume(rootPath: String, label: String, safSourceId: String? = null) {
         val cur = _inAppPickerState.value ?: return
         loadInAppPickerDir(
             mode = cur.mode,
@@ -4430,7 +4974,9 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
             rootPath = rootPath,
             rootLabel = label,
             dirPath = rootPath,
-            selected = cur.selectedFilePaths,
+            safSourceId = safSourceId,
+            safBreadcrumbs = if (safSourceId != null) listOf(rootPath to label) else emptyList(),
+            selected = emptySet(),
             action = cur.action
         )
     }
@@ -4438,12 +4984,27 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
     fun createFolderInAppPicker(folderName: String) {
         val cur = _inAppPickerState.value ?: return
         viewModelScope.launch {
-            runCatching {
-                localClient.createFolder(cur.currentDirPath, folderName)
-            }.onSuccess { created ->
-                navigateInAppPicker(created.absolutePath)
-            }.onFailure { err ->
-                showMessage(err.localizedMessage ?: "Klasör oluşturulamadı.")
+            if (cur.safSourceId != null) {
+                val src = findAllExternalSources().firstOrNull { it.id == cur.safSourceId }
+                if (src == null) {
+                    showMessage("USB kaynağı bulunamadı.")
+                    return@launch
+                }
+                runCatching {
+                    usbClient.createFolderReturningUri(src, cur.currentDirPath, folderName)
+                }.onSuccess { createdUri ->
+                    navigateInAppPicker(createdUri, folderName)
+                }.onFailure { err ->
+                    showMessage(err.localizedMessage ?: "Klasör oluşturulamadı.")
+                }
+            } else {
+                runCatching {
+                    localClient.createFolder(cur.currentDirPath, folderName)
+                }.onSuccess { created ->
+                    navigateInAppPicker(created.absolutePath)
+                }.onFailure { err ->
+                    showMessage(err.localizedMessage ?: "Klasör oluşturulamadı.")
+                }
             }
         }
     }
@@ -4473,26 +5034,53 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
                 viewModelScope.launch {
                     _vaultSession.update { it?.copy(isLoading = true) }
                     try {
-                        val targetDir = localClient.resolveSafeDir(cur.currentDirPath)
                         var restored = 0
-                        withContext(Dispatchers.IO) {
-                            action.entries.forEach { entry ->
-                                val dest = localClient.resolveUniqueTarget(targetDir, entry.originalName)
-                                vaultEngine.decryptEntryToFile(session.location, entry, dest)
-                                if (action.removeFromVault) {
-                                    vaultEngine.deleteEntry(session.location, entry.entryId)
+                        val targetNameLabel: String
+                        if (cur.safSourceId != null) {
+                            val src = findAllExternalSources().firstOrNull { it.id == cur.safSourceId }
+                                ?: throw IOException("USB kaynağı bulunamadı.")
+                            targetNameLabel = cur.safBreadcrumbs.lastOrNull()?.second ?: cur.rootLabel
+                            withContext(Dispatchers.IO) {
+                                action.entries.forEach { entry ->
+                                    val baos = java.io.ByteArrayOutputStream()
+                                    vaultEngine.decryptEntryToStream(session.location, entry.entryId, baos)
+                                    usbClient.createDocument(
+                                        source = src,
+                                        parentUriString = cur.currentDirPath,
+                                        fileName = entry.originalName,
+                                        mimeType = entry.mimeType,
+                                        bytes = baos.toByteArray()
+                                    )
+                                    if (action.removeFromVault) {
+                                        vaultEngine.deleteEntry(session.location, entry.entryId)
+                                    }
+                                    restored++
                                 }
-                                restored++
+                            }
+                        } else {
+                            val targetDir = localClient.resolveSafeDir(cur.currentDirPath)
+                            targetNameLabel = targetDir.name.ifBlank { cur.rootLabel }
+                            withContext(Dispatchers.IO) {
+                                action.entries.forEach { entry ->
+                                    val dest = localClient.resolveUniqueTarget(targetDir, entry.originalName)
+                                    vaultEngine.decryptEntryToFile(session.location, entry, dest)
+                                    if (action.removeFromVault) {
+                                        vaultEngine.deleteEntry(session.location, entry.entryId)
+                                    }
+                                    restored++
+                                }
                             }
                         }
-                        val refreshed = vaultEngine.openAlreadyUnlockedVault(session.location)
+                        val refreshed = vaultEngine.openAlreadyUnlockedVaultSnapshot(session.location)
                         if (refreshed != null) {
                             _vaultSession.value = UnlockedVaultSession(
                                 location = session.location,
-                                manifest = refreshed.first,
-                                entries = refreshed.second,
+                                manifest = refreshed.manifest,
+                                entries = refreshed.entries,
+                                folders = refreshed.folders,
+                                currentSubpath = session.currentSubpath,
                                 isLoading = false,
-                                statusMessage = "$restored dosya '${targetDir.name}' klasörüne çıkarıldı"
+                                statusMessage = "$restored dosya '$targetNameLabel' klasörüne çıkarıldı"
                             )
                         }
                         refresh()
@@ -4512,25 +5100,53 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
                 extractActiveArchiveToDirectory(targetDir, action.selectedEntryPaths, action.createSubfolder)
             }
             is InAppPickerAction.AddFilesToVault -> {
-                val items = cur.selectedFilePaths.mapNotNull { path ->
-                    val f = File(path)
-                    if (!f.isFile) return@mapNotNull null
-                    val mime = MediaFileClassifier.guessMimeType(f.name, "application/octet-stream")
-                    FileManagerItem(
-                        key = "pick:$path",
-                        nativeId = f.absolutePath,
-                        name = f.name,
-                        kind = ManagedItemKind.DOCUMENT,
-                        sizeBytes = f.length(),
-                        modifiedTime = null,
-                        mimeType = mime,
-                        sourceId = MediaSourceConfig.LOCAL_DEVICE_ID,
-                        sourceType = MediaSourceType.LOCAL_DEVICE_STORAGE,
-                        parentFolderId = f.parentFile?.absolutePath
-                    )
+                val items = if (cur.safSourceId != null) {
+                    val src = findAllExternalSources().firstOrNull { it.id == cur.safSourceId }
+                    if (src == null) emptyList()
+                    else {
+                        cur.files.filter { it.pathOrUri in cur.selectedFilePaths }.map { entry ->
+                            FileManagerItem(
+                                key = "pick_saf:${entry.pathOrUri}",
+                                nativeId = entry.pathOrUri,
+                                name = entry.name,
+                                kind = ManagedItemKind.DOCUMENT,
+                                sizeBytes = entry.sizeBytes,
+                                modifiedTime = null,
+                                mimeType = entry.mimeType.ifBlank {
+                                    MediaFileClassifier.guessMimeType(entry.name, "application/octet-stream")
+                                },
+                                sourceId = src.id,
+                                sourceType = src.type,
+                                parentFolderId = cur.currentDirPath
+                            )
+                        }
+                    }
+                } else {
+                    cur.selectedFilePaths.mapNotNull { path ->
+                        val f = File(path)
+                        if (!f.isFile) return@mapNotNull null
+                        val mime = MediaFileClassifier.guessMimeType(f.name, "application/octet-stream")
+                        FileManagerItem(
+                            key = "pick:$path",
+                            nativeId = f.absolutePath,
+                            name = f.name,
+                            kind = ManagedItemKind.DOCUMENT,
+                            sizeBytes = f.length(),
+                            modifiedTime = null,
+                            mimeType = mime,
+                            sourceId = MediaSourceConfig.LOCAL_DEVICE_ID,
+                            sourceType = MediaSourceType.LOCAL_DEVICE_STORAGE,
+                            parentFolderId = f.parentFile?.absolutePath
+                        )
+                    }
                 }
                 if (items.isNotEmpty()) {
-                    encryptAndMoveItemsIntoVault(action.vaultLocation, items)
+                    // Explicitly ask user whether to delete or keep original files
+                    _pendingVaultEncryptConfirm.value = PendingVaultEncryptionConfirmState(
+                        location = action.vaultLocation,
+                        items = items,
+                        targetSubpath = action.targetSubpath
+                    )
                 }
             }
             InAppPickerAction.AddFilesToActiveArchive -> {

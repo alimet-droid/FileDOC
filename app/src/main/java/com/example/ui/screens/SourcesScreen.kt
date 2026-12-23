@@ -43,9 +43,11 @@ import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudQueue
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.EnhancedEncryption
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Language
@@ -104,6 +106,7 @@ import com.example.data.model.MediaSourceConfig
 import com.example.data.model.MediaSourceType
 import com.example.data.model.MountedStorageVolume
 import com.example.data.sources.UsbStorageClient
+import com.example.data.sources.VaultLocation
 import com.example.data.sources.usb.DirectUsbDeviceUi
 import com.example.data.sources.usb.UsbDiskPartition
 import com.example.ui.theme.CinemaAmber
@@ -117,6 +120,7 @@ import com.example.ui.theme.ObsidianSurfaceHighest
 import com.example.ui.theme.ReelCoral
 import com.example.ui.util.FormatUtils
 import com.example.ui.viewmodel.DriveAuthErrorDialogState
+import com.example.ui.viewmodel.VaultStorageTarget
 import kotlinx.coroutines.launch
 
 private const val ACTION_USB_HOST_PERMISSION = "com.example.drivecine.USB_HOST_PERMISSION"
@@ -152,6 +156,11 @@ fun SourcesManagerContent(
     onForgetSavedUsbPassword: (Int, Int, UsbDiskPartition) -> Unit,
     onUnlockAndMountDirectUsb: suspend (String, UsbDiskPartition, String?, Boolean) -> Result<String>,
     onUnmountDirectUsbSource: (String) -> Unit,
+    discoveredVaults: List<VaultLocation> = emptyList(),
+    vaultStorageTargets: List<VaultStorageTarget> = emptyList(),
+    onOpenVault: (VaultLocation) -> Unit = {},
+    onRefreshVaults: () -> Unit = {},
+    onCreateEncryptedFolder: (name: String, password: String, rememberPassword: Boolean, target: VaultStorageTarget?) -> Unit = { _, _, _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -160,6 +169,7 @@ fun SourcesManagerContent(
     var showWebDavDialog by remember { mutableStateOf(false) }
     var editingSmbSource by remember { mutableStateOf<MediaSourceConfig?>(null) }
     var showSmbDialog by remember { mutableStateOf(false) }
+    var showCreateVaultDialog by remember { mutableStateOf(false) }
     var usbRefreshTick by remember { mutableIntStateOf(0) }
     var unlockTarget by remember { mutableStateOf<Triple<String, Pair<Int, Int>, UsbDiskPartition>?>(null) }
 
@@ -188,6 +198,7 @@ fun SourcesManagerContent(
                     Intent.ACTION_MEDIA_EJECT -> {
                         usbRefreshTick++
                         onRefreshDirectUsbDevices()
+                        onRefreshVaults()
                     }
                 }
             }
@@ -495,6 +506,144 @@ fun SourcesManagerContent(
                     onEdit = null,
                     onDelete = { onDeleteSource(source.id) }
                 )
+            }
+        }
+
+        // 1.5 Encrypted Folders Hub (Device Internal Storage & USB)
+        item {
+            Spacer(modifier = Modifier.height(4.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                SourcesSectionTitle(
+                    title = stringResource(R.string.sources_vaults_section),
+                    accent = CinemaAmber
+                )
+                IconButton(
+                    onClick = onRefreshVaults,
+                    modifier = Modifier.testTag("sources_refresh_vaults_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = stringResource(R.string.action_refresh),
+                        tint = CinemaAmber
+                    )
+                }
+            }
+        }
+
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (discoveredVaults.isEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = ObsidianSurface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = stringResource(R.string.sources_vaults_empty_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(14.dp)
+                        )
+                    }
+                } else {
+                    discoveredVaults.forEach { vault ->
+                        val isUsbVault = vault.storageLabel.contains("USB", ignoreCase = true) ||
+                            vault.isSafBacked
+                        Surface(
+                            onClick = { onOpenVault(vault) },
+                            shape = RoundedCornerShape(14.dp),
+                            color = ObsidianSurface,
+                            border = BorderStroke(1.dp, CinemaAmber.copy(alpha = 0.5f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("sources_vault_card_${vault.id}")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                SourceIconBadge(
+                                    icon = Icons.Rounded.EnhancedEncryption,
+                                    accent = CinemaAmber
+                                )
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = vault.name,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        Surface(
+                                            shape = RoundedCornerShape(5.dp),
+                                            color = if (isUsbVault) CloudCyan.copy(alpha = 0.16f) else CinemaAmber.copy(alpha = 0.16f)
+                                        ) {
+                                            Text(
+                                                text = vault.storageLabel,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (isUsbVault) CloudCyan else CinemaAmber,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = if (vault.isSafBacked) "USB SAF • AES-256-GCM" else vault.folderPathOrUri,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.Rounded.ChevronRight,
+                                    contentDescription = null,
+                                    tint = CinemaAmber
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Button(
+                    onClick = { showCreateVaultDialog = true },
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = CinemaAmber,
+                        contentColor = ObsidianBase
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("sources_create_vault_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.sources_vaults_create_btn),
+                        fontWeight = FontWeight.Bold
+                    )
+                }
             }
         }
 
@@ -828,6 +977,17 @@ fun SourcesManagerContent(
             onSave = { config ->
                 showSmbDialog = false
                 onSaveSource(config)
+            }
+        )
+    }
+
+    if (showCreateVaultDialog) {
+        CreateEncryptedFolderDialog(
+            storageTargets = vaultStorageTargets,
+            onDismiss = { showCreateVaultDialog = false },
+            onConfirm = { name, pass, rememberPw, target ->
+                showCreateVaultDialog = false
+                onCreateEncryptedFolder(name, pass, rememberPw, target)
             }
         )
     }

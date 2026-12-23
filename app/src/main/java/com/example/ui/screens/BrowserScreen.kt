@@ -160,6 +160,7 @@ import com.example.data.model.MediaSourceType
 import com.example.data.model.MountedStorageVolume
 import com.example.data.model.SortOrder
 import com.example.data.model.ThumbnailState
+import com.example.data.sources.VaultLocation
 import com.example.data.sources.usb.DirectUsbDeviceUi
 import com.example.data.sources.usb.UsbDiskPartition
 import com.example.ui.theme.CinemaAmber
@@ -176,6 +177,7 @@ import com.example.ui.viewmodel.CreateArchiveOptions
 import com.example.ui.viewmodel.DirectoryScrollPosition
 import com.example.ui.viewmodel.DriveAuthErrorDialogState
 import com.example.ui.viewmodel.DriveCineViewModel
+import com.example.ui.viewmodel.VaultStorageTarget
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlin.math.roundToInt
 
@@ -302,10 +304,14 @@ fun BrowserScreen(
     onToggleBookmarkCurrentFolder: () -> Unit,
     onOpenBookmark: (FavoriteFolderBookmark) -> Unit,
     onRemoveBookmark: (String) -> Unit,
-    onCreateEncryptedFolder: (name: String, password: String, rememberPassword: Boolean) -> Unit,
+    onCreateEncryptedFolder: (name: String, password: String, rememberPassword: Boolean, target: VaultStorageTarget?) -> Unit,
     onMoveItemsToVault: (List<FileManagerItem>) -> Unit,
     onOpenArchiveItem: (FileManagerItem) -> Unit,
-    onCreateArchive: (CreateArchiveOptions) -> Unit
+    onCreateArchive: (CreateArchiveOptions) -> Unit,
+    discoveredVaults: List<VaultLocation> = emptyList(),
+    vaultStorageTargets: List<VaultStorageTarget> = emptyList(),
+    onOpenVault: (VaultLocation) -> Unit = {},
+    onRefreshVaults: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
@@ -766,7 +772,12 @@ fun BrowserScreen(
                             onGetSavedUsbPassword = onGetSavedUsbPassword,
                             onForgetSavedUsbPassword = onForgetSavedUsbPassword,
                             onUnlockAndMountDirectUsb = onUnlockAndMountDirectUsb,
-                            onUnmountDirectUsbSource = onUnmountDirectUsbSource
+                            onUnmountDirectUsbSource = onUnmountDirectUsbSource,
+                            discoveredVaults = discoveredVaults,
+                            vaultStorageTargets = vaultStorageTargets,
+                            onOpenVault = onOpenVault,
+                            onRefreshVaults = onRefreshVaults,
+                            onCreateEncryptedFolder = onCreateEncryptedFolder
                         )
                     } else {
                         if (browserState.activeTab == BrowserTab.FOLDERS) {
@@ -1502,7 +1513,7 @@ fun BrowserScreen(
                     showCreateNewSheet = false
                     showCreateFolderDialog = true
                 },
-                onCreateEncryptedFolder = if (canCreateEncryptedFolderHere) {
+                onCreateEncryptedFolder = if (canCreateEncryptedFolderHere || vaultStorageTargets.isNotEmpty()) {
                     {
                         showCreateNewSheet = false
                         showCreateVaultDialog = true
@@ -1579,10 +1590,11 @@ fun BrowserScreen(
 
     if (showCreateVaultDialog) {
         CreateEncryptedFolderDialog(
+            storageTargets = vaultStorageTargets,
             onDismiss = { showCreateVaultDialog = false },
-            onConfirm = { name, pass, rememberPw ->
+            onConfirm = { name, pass, rememberPw, target ->
                 showCreateVaultDialog = false
-                onCreateEncryptedFolder(name, pass, rememberPw)
+                onCreateEncryptedFolder(name, pass, rememberPw, target)
             }
         )
     }

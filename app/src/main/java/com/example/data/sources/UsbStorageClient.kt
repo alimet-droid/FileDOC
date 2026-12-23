@@ -136,11 +136,17 @@ class UsbStorageClient(
                     val isoDate = formatTimestamp(lastModified)
 
                     if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                        val isVault = hasSafChildNamed(
+                            rootTreeUri = rootTreeUri,
+                            parentDocId = docId,
+                            targetName = LocalDeviceStorageClient.VAULT_MANIFEST_FILE_NAME
+                        )
                         folders.add(
                             DriveFolder(
                                 id = childUriStr,
                                 name = name,
-                                modifiedTime = isoDate
+                                modifiedTime = isoDate,
+                                isEncryptedVault = isVault
                             )
                         )
                     } else if (MediaFileClassifier.isVideo(name, mime)) {
@@ -510,6 +516,23 @@ class UsbStorageClient(
                 DocumentsContract.getTreeDocumentId(targetUri)
             }
         }.getOrNull()
+    }
+
+    private fun hasSafChildNamed(rootTreeUri: Uri, parentDocId: String, targetName: String): Boolean {
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(rootTreeUri, parentDocId)
+        val projection = arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+        return runCatching {
+            context.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+                val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                if (nameIdx < 0) return@use false
+                while (cursor.moveToNext()) {
+                    if (cursor.getString(nameIdx) == targetName) {
+                        return@use true
+                    }
+                }
+                false
+            } ?: false
+        }.getOrDefault(false)
     }
 
     private fun formatTimestamp(epochMs: Long): String? {

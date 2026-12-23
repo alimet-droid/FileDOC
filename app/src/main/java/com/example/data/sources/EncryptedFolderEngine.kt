@@ -61,12 +61,31 @@ data class VaultEntryRecord(
     @Json(name = "originalSourceType") val originalSourceType: MediaSourceType,
     @Json(name = "originalParentPath") val originalParentPath: String,
     @Json(name = "originalFullPath") val originalFullPath: String,
-    @Json(name = "addedAtMs") val addedAtMs: Long
+    @Json(name = "addedAtMs") val addedAtMs: Long,
+    @Json(name = "vaultSubpath") val vaultSubpath: String = ""
 )
 
 @JsonClass(generateAdapter = true)
+data class VaultFolderRecord(
+    @Json(name = "folderId") val folderId: String,
+    @Json(name = "name") val name: String,
+    @Json(name = "parentPath") val parentPath: String = "",
+    @Json(name = "createdAtMs") val createdAtMs: Long = 0L
+) {
+    val fullPath: String
+        get() = if (parentPath.isBlank()) name else "$parentPath/$name"
+}
+
+@JsonClass(generateAdapter = true)
 data class VaultIndexPayload(
-    @Json(name = "entries") val entries: List<VaultEntryRecord> = emptyList()
+    @Json(name = "entries") val entries: List<VaultEntryRecord> = emptyList(),
+    @Json(name = "folders") val folders: List<VaultFolderRecord> = emptyList()
+)
+
+data class VaultSnapshot(
+    val manifest: VaultManifest,
+    val entries: List<VaultEntryRecord>,
+    val folders: List<VaultFolderRecord>
 )
 
 data class VaultLocation(
@@ -85,6 +104,8 @@ data class UnlockedVaultSession(
     val location: VaultLocation,
     val manifest: VaultManifest,
     val entries: List<VaultEntryRecord>,
+    val folders: List<VaultFolderRecord> = emptyList(),
+    val currentSubpath: String = "",
     val isLoading: Boolean = false,
     val statusMessage: String? = null
 ) {
@@ -98,7 +119,8 @@ data class UnlockedVaultSession(
  * - SAF DocumentFile folders (USB OTG flash drives & SD cards mounted via SAF)
  *
  * Uses PBKDF2-HMAC-SHA256 key derivation + streaming chunked AES-256-GCM encryption so large videos
- * and documents are encrypted/decrypted without exhausting memory, while hiding real filenames on disk.
+ * and documents are encrypted/decrypted without exhausting memory, while hiding real filenames and
+ * internal subfolder structure on disk.
  */
 class EncryptedFolderEngine(
     private val context: Context? = null,
@@ -213,22 +235,191 @@ class EncryptedFolderEngine(
     suspend fun unlockVault(
         location: VaultLocation,
         password: String
-    ): Pair<VaultManifest, List<VaultEntryRecord>> = withContext(Dispatchers.IO) {
+    ): Pair<VaultManifest, List<VaultEntryRecord>> {
+        val snap = unlockVaultSnapshot(location, password)
+        return snap.manifest to snap.entries
+    }
+
+    suspend fun unlockVaultSnapshot(
+        location: VaultLocation,
+        password: String
+    ): VaultSnapshot = withContext(Dispatchers.IO) {
         val manifest = readManifest(location)
         val key = deriveKey(password, decodeBase64(manifest.saltBase64), manifest.iterations)
         verifyKeyAgainstManifest(manifest, key)
         unlockedKeys[location.folderPathOrUri] = key
-        val entries = readIndexEntries(location, key)
-        manifest to entries
+        val index = readIndexPayload(location, key)
+        VaultSnapshot(manifest = manifest, entries = index.entries, folders = index.folders)
     }
 
     suspend fun openAlreadyUnlockedVault(
         location: VaultLocation
-    ): Pair<VaultManifest, List<VaultEntryRecord>>? = withContext(Dispatchers.IO) {
+    ): Pair<VaultManifest, List<VaultEntryRecord>>? {
+        val snap = openAlreadyUnlockedVaultSnapshot(location) ?: return null
+        return snap.manifest to snap.entries
+    }
+
+    suspend fun openAlreadyUnlockedVaultSnapshot(
+        location: VaultLocation
+    ): VaultSnapshot? = withContext(Dispatchers.IO) {
         val key = unlockedKeys[location.folderPathOrUri] ?: return@withContext null
         val manifest = readManifest(location)
-        val entries = readIndexEntries(location, key)
-        manifest to entries
+        val index = readIndexPayload(location, key)
+        VaultSnapshot(manifest = manifest, entries = index.entries, folders = index.folders)
+    }
+
+    suspend fun createVaultSubfolder(
+        location: VaultLocation,
+        parentPath: String,
+        folderName: String
+    ): VaultIndexPayload = withContext(Dispatchers.IO) {
+        val key = unlockedKeys[location.folderPathOrUri]
+            ?: throw IOException("Şifreli klasör kilitli. Önce şifre ile kilidi açın.")
+        val cleanName = sanitizeName(folderName)
+        val cleanParent = normalizeSubpath(parentPath)
+        val current = readIndexPayload(location, key)
+        val targetFullPath = if (cleanParent.isBlank()) cleanName else "$cleanParent/$cleanName"
+        if (current.folders.any { it.fullPath.equals(targetFullPath, ignoreCase = true) }) {
+            throw IOException("'$cleanName' adında bir klasör zaten mevcut.")
+        }
+        val newFolder = VaultFolderRecord(
+            folderId = "vdir_${UUID.randomUUID().toString().replace("-", "").take(12)}",
+            name = cleanName,
+            parentPath = cleanParent,
+            createdAtMs = System.currentTimeMillis()
+        )
+        val updated = current.copy(folders = current.folders + newFolder)
+        writeIndexPayload(location, key, updated)
+        updated
+    }
+
+    suspend fun ensureVaultSubpathChain(
+        location: VaultLocation,
+        subpath: String
+    ): VaultIndexPayload = withContext(Dispatchers.IO) {
+        val key = unlockedKeys[location.folderPathOrUri]
+            ?: throw IOException("Şifreli klasör kilitli. Önce şifre ile kilidi açın.")
+        val clean = normalizeSubpath(subpath)
+        val current = readIndexPayload(location, key)
+        if (clean.isBlank()) return@withContext current
+
+        val parts = clean.split('/').filter { it.isNotBlank() }
+        val folders = current.folders.toMutableList()
+        var runningParent = ""
+        var changed = false
+        for (part in parts) {
+            val safePart = sanitizeName(part)
+            val full = if (runningParent.isBlank()) safePart else "$runningParent/$safePart"
+            val existing = folders.firstOrNull { it.fullPath.equals(full, ignoreCase = true) }
+            if (existing == null) {
+                folders.add(
+                    VaultFolderRecord(
+                        folderId = "vdir_${UUID.randomUUID().toString().replace("-", "").take(12)}",
+                        name = safePart,
+                        parentPath = runningParent,
+                        createdAtMs = System.currentTimeMillis()
+                    )
+                )
+                runningParent = full
+                changed = true
+            } else {
+                runningParent = existing.fullPath
+            }
+        }
+        val updated = if (changed) current.copy(folders = folders) else current
+        if (changed) writeIndexPayload(location, key, updated)
+        updated
+    }
+
+    suspend fun renameVaultSubfolder(
+        location: VaultLocation,
+        folderId: String,
+        newName: String
+    ): VaultIndexPayload = withContext(Dispatchers.IO) {
+        val key = unlockedKeys[location.folderPathOrUri]
+            ?: throw IOException("Şifreli klasör kilitli.")
+        val cleanNewName = sanitizeName(newName)
+        val current = readIndexPayload(location, key)
+        val target = current.folders.firstOrNull { it.folderId == folderId }
+            ?: throw IOException("Klasör bulunamadı.")
+        val oldFullPath = target.fullPath
+        val newFullPath = if (target.parentPath.isBlank()) cleanNewName else "${target.parentPath}/$cleanNewName"
+        if (oldFullPath == newFullPath) return@withContext current
+        if (current.folders.any { it.folderId != folderId && it.fullPath.equals(newFullPath, ignoreCase = true) }) {
+            throw IOException("'$cleanNewName' adında bir klasör zaten mevcut.")
+        }
+
+        val updatedFolders = current.folders.map { folder ->
+            when {
+                folder.folderId == folderId -> folder.copy(name = cleanNewName)
+                folder.parentPath == oldFullPath -> folder.copy(parentPath = newFullPath)
+                folder.parentPath.startsWith("$oldFullPath/") -> {
+                    folder.copy(parentPath = newFullPath + folder.parentPath.removePrefix(oldFullPath))
+                }
+                else -> folder
+            }
+        }
+        val updatedEntries = current.entries.map { entry ->
+            val sub = normalizeSubpath(entry.vaultSubpath)
+            when {
+                sub == oldFullPath -> entry.copy(vaultSubpath = newFullPath)
+                sub.startsWith("$oldFullPath/") -> {
+                    entry.copy(vaultSubpath = newFullPath + sub.removePrefix(oldFullPath))
+                }
+                else -> entry
+            }
+        }
+        val updated = VaultIndexPayload(entries = updatedEntries, folders = updatedFolders)
+        writeIndexPayload(location, key, updated)
+        updated
+    }
+
+    suspend fun deleteVaultSubfolder(
+        location: VaultLocation,
+        folderFullPath: String
+    ): VaultIndexPayload = withContext(Dispatchers.IO) {
+        val key = unlockedKeys[location.folderPathOrUri]
+            ?: throw IOException("Şifreli klasör kilitli.")
+        val cleanTarget = normalizeSubpath(folderFullPath)
+        if (cleanTarget.isBlank()) throw IOException("Kök kasa klasörü silinemez.")
+        val current = readIndexPayload(location, key)
+
+        val entriesToRemove = current.entries.filter { entry ->
+            val sub = normalizeSubpath(entry.vaultSubpath)
+            sub == cleanTarget || sub.startsWith("$cleanTarget/")
+        }
+        entriesToRemove.forEach { entry ->
+            deleteVaultChild(location, "${entry.entryId}$ENCRYPTED_FILE_EXT")
+        }
+
+        val remainingEntries = current.entries.filterNot { entry ->
+            val sub = normalizeSubpath(entry.vaultSubpath)
+            sub == cleanTarget || sub.startsWith("$cleanTarget/")
+        }
+        val remainingFolders = current.folders.filterNot { folder ->
+            val full = folder.fullPath
+            full == cleanTarget || full.startsWith("$cleanTarget/")
+        }
+        val updated = VaultIndexPayload(entries = remainingEntries, folders = remainingFolders)
+        writeIndexPayload(location, key, updated)
+        updated
+    }
+
+    suspend fun moveEntriesToSubfolder(
+        location: VaultLocation,
+        entryIds: Set<String>,
+        targetSubpath: String
+    ): VaultIndexPayload = withContext(Dispatchers.IO) {
+        val key = unlockedKeys[location.folderPathOrUri]
+            ?: throw IOException("Şifreli klasör kilitli.")
+        val cleanTarget = normalizeSubpath(targetSubpath)
+        val current = readIndexPayload(location, key)
+        val updatedEntries = current.entries.map { entry ->
+            if (entry.entryId in entryIds) entry.copy(vaultSubpath = cleanTarget) else entry
+        }
+        val updated = current.copy(entries = updatedEntries)
+        writeIndexPayload(location, key, updated)
+        updated
     }
 
     suspend fun encryptStreamIntoVault(
@@ -240,7 +431,8 @@ class EncryptedFolderEngine(
         originalSourceType: MediaSourceType,
         originalParentPath: String,
         originalFullPath: String,
-        inputStream: InputStream
+        inputStream: InputStream,
+        vaultSubpath: String = ""
     ): VaultEntryRecord = withContext(Dispatchers.IO) {
         val key = unlockedKeys[location.folderPathOrUri]
             ?: throw IOException("Şifreli klasör kilitli. Önce şifre ile kilidi açın.")
@@ -260,10 +452,11 @@ class EncryptedFolderEngine(
             originalSourceType = originalSourceType,
             originalParentPath = originalParentPath,
             originalFullPath = originalFullPath,
-            addedAtMs = System.currentTimeMillis()
+            addedAtMs = System.currentTimeMillis(),
+            vaultSubpath = normalizeSubpath(vaultSubpath)
         )
-        val updatedEntries = readIndexEntries(location, key) + record
-        writeIndexEntries(location, key, updatedEntries)
+        val current = readIndexPayload(location, key)
+        writeIndexPayload(location, key, current.copy(entries = current.entries + record))
         record
     }
 
@@ -299,8 +492,9 @@ class EncryptedFolderEngine(
         val key = unlockedKeys[location.folderPathOrUri]
             ?: throw IOException("Şifreli klasör kilitli.")
         deleteVaultChild(location, "$entryId$ENCRYPTED_FILE_EXT")
-        val remaining = readIndexEntries(location, key).filterNot { it.entryId == entryId }
-        writeIndexEntries(location, key, remaining)
+        val current = readIndexPayload(location, key)
+        val remaining = current.entries.filterNot { it.entryId == entryId }
+        writeIndexPayload(location, key, current.copy(entries = remaining))
         remaining
     }
 
@@ -519,23 +713,32 @@ class EncryptedFolderEngine(
         return ByteBuffer.allocate(8).putLong(value).array()
     }
 
-    private suspend fun readIndexEntries(
+    private suspend fun readIndexPayload(
         location: VaultLocation,
         key: SecretKey
-    ): List<VaultEntryRecord> {
-        val bytes = readVaultChildBytes(location, INDEX_FILE) ?: return emptyList()
+    ): VaultIndexPayload {
+        val bytes = readVaultChildBytes(location, INDEX_FILE) ?: return VaultIndexPayload()
         val plain = decryptSmallPayload(bytes, key).toString(Charsets.UTF_8)
-        return indexAdapter.fromJson(plain)?.entries.orEmpty()
+        return indexAdapter.fromJson(plain) ?: VaultIndexPayload()
     }
 
-    private suspend fun writeIndexEntries(
+    private suspend fun writeIndexPayload(
         location: VaultLocation,
         key: SecretKey,
-        entries: List<VaultEntryRecord>
+        payload: VaultIndexPayload
     ) {
-        val json = indexAdapter.toJson(VaultIndexPayload(entries)).toByteArray(Charsets.UTF_8)
+        val json = indexAdapter.toJson(payload).toByteArray(Charsets.UTF_8)
         val encrypted = encryptSmallPayload(json, key)
         writeVaultChildBytes(location, INDEX_FILE, encrypted)
+    }
+
+    private fun normalizeSubpath(raw: String): String {
+        return raw.trim()
+            .replace('\\', '/')
+            .split('/')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && it != "." && it != ".." }
+            .joinToString("/")
     }
 
     private suspend fun readVaultChildBytes(location: VaultLocation, childName: String): ByteArray? {
