@@ -21,6 +21,7 @@ interface BlockDevice : Closeable {
     val blockSize: Int
     val totalBlocks: Long
     val sizeBytes: Long get() = totalBlocks * blockSize.toLong()
+    val isWritable: Boolean get() = false
 
     @Throws(IOException::class)
     fun readAt(byteOffset: Long, dst: ByteArray, dstOffset: Int, length: Int): Int
@@ -36,6 +37,21 @@ interface BlockDevice : Closeable {
         }
         return out
     }
+
+    @Throws(IOException::class)
+    fun writeAt(byteOffset: Long, src: ByteArray, srcOffset: Int = 0, length: Int = src.size - srcOffset) {
+        throw IOException("Bu blok aygıtı salt okunurdur.")
+    }
+
+    @Throws(IOException::class)
+    fun writeExact(byteOffset: Long, data: ByteArray) {
+        if (data.isNotEmpty()) {
+            writeAt(byteOffset, data, 0, data.size)
+        }
+    }
+
+    @Throws(IOException::class)
+    fun flush() = Unit
 }
 
 /**
@@ -48,11 +64,24 @@ class PartitionSliceBlockDevice(
     override val blockSize: Int = parent.blockSize
 ) : BlockDevice {
     override val totalBlocks: Long = sizeBytes / blockSize.toLong()
+    override val isWritable: Boolean get() = parent.isWritable
 
     override fun readAt(byteOffset: Long, dst: ByteArray, dstOffset: Int, length: Int): Int {
         if (byteOffset < 0L || byteOffset >= sizeBytes || length <= 0) return -1
         val toRead = minOf(length.toLong(), sizeBytes - byteOffset).toInt()
         return parent.readAt(startByteOffset + byteOffset, dst, dstOffset, toRead)
+    }
+
+    override fun writeAt(byteOffset: Long, src: ByteArray, srcOffset: Int, length: Int) {
+        if (length <= 0) return
+        if (byteOffset < 0L || byteOffset + length.toLong() > sizeBytes) {
+            throw IOException("Disk bölümü sınırları dışına yazma girişimi engellendi.")
+        }
+        parent.writeAt(startByteOffset + byteOffset, src, srcOffset, length)
+    }
+
+    override fun flush() {
+        parent.flush()
     }
 
     override fun close() {
@@ -81,6 +110,7 @@ class UsbMassStorageBlockDevice private constructor(
     private val chunkCache = object : LruCache<Long, ByteArray>(192) {} // ~6 MiB cache
     @Volatile
     private var closed = false
+    override val isWritable: Boolean = true
 
     override fun readAt(byteOffset: Long, dst: ByteArray, dstOffset: Int, length: Int): Int {
         if (closed) throw IOException("USB disk bağlantısı kapatıldı.")
@@ -154,6 +184,102 @@ class UsbMassStorageBlockDevice private constructor(
                 executeScsiRead(connection, bulkIn, bulkOut, tagGenerator, lun, cdb, totalBytes)
             } catch (_: IOException) {
                 throw firstErr
+            }
+        }
+    }
+
+    override fun writeAt(byteOffset: Long, src: ByteArray, srcOffset: Int, length: Int) {
+        if (length <= 0) return
+        if (closed) throw IOException("USB disk bağlantısı kapatıldı.")
+        if (byteOffset < 0L || byteOffset + length.toLong() > sizeBytes) {
+            throw IOException("USB disk sınırları dışına yazma girişimi.")
+        }
+
+        synchronized(lock) {
+            if (closed) throw IOException("USB disk bağlantısı kapatıldı.")
+            val bs = blockSize.toLong()
+            val firstLba = byteOffset / bs
+            val lastLba = (byteOffset + length.toLong() - 1L) / bs
+            val maxBlocksPerTransfer = (chunkSize / blockSize).coerceAtLeast(1)
+
+            var curPos = byteOffset
+            var remaining = length
+            var curSrcOff = srcOffset
+
+            while (remaining > 0) {
+                val curLba = curPos / bs
+                val offsetInSector = (curPos % bs).toInt()
+                if (offsetInSector != 0 || remaining < blockSize) {
+                    // Partial sector read-modify-write
+                    val sectorData = readBlocksLocked(curLba, 1)
+                    val take = minOf(blockSize - offsetInSector, remaining)
+                    System.arraycopy(src, curSrcOff, sectorData, offsetInSector, take)
+                    writeBlocksLocked(curLba, 1, sectorData, 0)
+                    curPos += take
+                    curSrcOff += take
+                    remaining -= take
+                } else {
+                    // Sector-aligned bulk write (up to 32 KiB per SCSI WRITE command)
+                    val fullBlocksAvail = remaining / blockSize
+                    val blocksToWrite = minOf(fullBlocksAvail, maxBlocksPerTransfer)
+                    val bytesToWrite = blocksToWrite * blockSize
+                    writeBlocksLocked(curLba, blocksToWrite, src, curSrcOff)
+                    curPos += bytesToWrite
+                    curSrcOff += bytesToWrite
+                    remaining -= bytesToWrite
+                }
+            }
+
+            // Invalidate all read-cache chunks overlapping the written range
+            val firstChunk = (firstLba * bs) / chunkSize.toLong()
+            val lastChunk = ((lastLba + 1L) * bs - 1L) / chunkSize.toLong()
+            for (c in firstChunk..lastChunk) {
+                chunkCache.remove(c)
+            }
+        }
+    }
+
+    override fun flush() {
+        synchronized(lock) {
+            if (closed) return
+            val syncCdb = ByteArray(10).apply { this[0] = 0x35 } // SCSI SYNCHRONIZE CACHE (10)
+            runCatching {
+                executeScsiNoData(connection, bulkIn, bulkOut, tagGenerator, lun, syncCdb)
+            }
+        }
+    }
+
+    private fun writeBlocksLocked(startLba: Long, blockCount: Int, data: ByteArray, dataOffset: Int) {
+        val totalBytes = blockCount * blockSize
+        val useWrite16 = startLba > 0xFFFFFFFFL || blockCount > 0xFFFF
+        val cdb = if (useWrite16) {
+            ByteArray(16).apply {
+                this[0] = 0x8A.toByte() // SCSI WRITE(16)
+                ByteBuffer.wrap(this, 2, 8).order(ByteOrder.BIG_ENDIAN).putLong(startLba)
+                ByteBuffer.wrap(this, 10, 4).order(ByteOrder.BIG_ENDIAN).putInt(blockCount)
+            }
+        } else {
+            ByteArray(10).apply {
+                this[0] = 0x2A.toByte() // SCSI WRITE(10)
+                ByteBuffer.wrap(this, 2, 4).order(ByteOrder.BIG_ENDIAN).putInt(startLba.toInt())
+                ByteBuffer.wrap(this, 7, 2).order(ByteOrder.BIG_ENDIAN).putShort(blockCount.toShort())
+            }
+        }
+        try {
+            executeScsiWrite(connection, bulkIn, bulkOut, tagGenerator, lun, cdb, data, dataOffset, totalBytes)
+        } catch (firstErr: IOException) {
+            clearEndpointHalt(connection, bulkIn)
+            clearEndpointHalt(connection, bulkOut)
+            val senseCdb = ByteArray(6).apply {
+                this[0] = 0x03
+                this[4] = 18
+            }
+            runCatching { executeScsiRead(connection, bulkIn, bulkOut, tagGenerator, lun, senseCdb, 18) }
+            runCatching { Thread.sleep(50) }
+            try {
+                executeScsiWrite(connection, bulkIn, bulkOut, tagGenerator, lun, cdb, data, dataOffset, totalBytes)
+            } catch (_: IOException) {
+                throw IOException("USB diske yazılamadı (yazma korumalı olabilir): ${firstErr.localizedMessage}", firstErr)
             }
         }
     }
@@ -404,6 +530,44 @@ class UsbMassStorageBlockDevice private constructor(
 
             readAndVerifyCsw(conn, epIn, tag)
             return if (received == expectedBytes) data else data.copyOf(received)
+        }
+
+        private fun executeScsiWrite(
+            conn: UsbDeviceConnection,
+            epIn: UsbEndpoint,
+            epOut: UsbEndpoint,
+            tagGen: AtomicInteger,
+            lun: Byte,
+            cdb: ByteArray,
+            data: ByteArray,
+            dataOffset: Int,
+            length: Int
+        ) {
+            val tag = tagGen.getAndIncrement()
+            val cbw = buildCbw(tag, length, 0x00, lun, cdb) // flags 0x00 = Host-to-Device (OUT)
+            val sentCbw = conn.bulkTransfer(epOut, cbw, cbw.size, TRANSFER_TIMEOUT_MS)
+            if (sentCbw != cbw.size) {
+                clearEndpointHalt(conn, epOut)
+                throw IOException("SCSI yazma komutu gönderilemedi (sent=$sentCbw)")
+            }
+
+            var written = 0
+            while (written < length) {
+                val chunkLen = minOf(16384, length - written)
+                val slice = if (dataOffset + written == 0 && chunkLen == data.size) {
+                    data
+                } else {
+                    data.copyOfRange(dataOffset + written, dataOffset + written + chunkLen)
+                }
+                val n = conn.bulkTransfer(epOut, slice, chunkLen, TRANSFER_TIMEOUT_MS)
+                if (n <= 0) {
+                    clearEndpointHalt(conn, epOut)
+                    throw IOException("USB veri yazma aktarımı kesildi (n=$n)")
+                }
+                written += n
+            }
+
+            readAndVerifyCsw(conn, epIn, tag)
         }
 
         private fun readAndVerifyCsw(conn: UsbDeviceConnection, epIn: UsbEndpoint, expectedTag: Int) {

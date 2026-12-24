@@ -53,8 +53,9 @@ data class MediaSourceConfig(
             MediaSourceType.SMB_NAS,
             MediaSourceType.INTERNAL_STORAGE,
             MediaSourceType.USB_STORAGE -> true
-            MediaSourceType.HTTP_SERVER,
-            MediaSourceType.USB_DIRECT_DISK -> false
+            MediaSourceType.USB_DIRECT_DISK ->
+                com.example.data.sources.usb.DirectUsbMediaRegistry.isWritable(id)
+            MediaSourceType.HTTP_SERVER -> false
         }
 
     companion object {

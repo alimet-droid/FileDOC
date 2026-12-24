@@ -74,6 +74,8 @@ object DirectUsbMediaRegistry {
 
     fun getSession(sourceId: String): MountedUsbSession? = sessions[sourceId]
 
+    fun isWritable(sourceId: String): Boolean = sessions[sourceId]?.fileSystem?.isWritable == true
+
     fun getAllSessions(): List<MountedUsbSession> = sessions.values.toList()
 
     fun registerFile(
@@ -137,6 +139,8 @@ class DirectUsbDiskClient(
 ) {
     private val usbManager: UsbManager?
         get() = context.getSystemService(Context.USB_SERVICE) as? UsbManager
+
+    fun isWritable(sourceId: String): Boolean = DirectUsbMediaRegistry.isWritable(sourceId)
 
     fun listAttachedMassStorageDevices(): List<DirectUsbDeviceUi> {
         val manager = usbManager ?: return emptyList()
@@ -333,7 +337,7 @@ class DirectUsbDiskClient(
                         parentFolderId = targetDir,
                         sourceId = source.id,
                         remotePathOrUrl = entry.id,
-                        isReadOnlySource = true
+                        isReadOnlySource = !session.fileSystem.isWritable
                     )
                 )
             }
@@ -351,12 +355,15 @@ class DirectUsbDiskClient(
     suspend fun readDocumentBytes(
         sourceId: String,
         entryId: String,
-        maxBytes: Int = 32 * 1024 * 1024
+        maxBytes: Int = 256 * 1024 * 1024
     ): ByteArray = withContext(Dispatchers.IO) {
         val session = DirectUsbMediaRegistry.getSession(sourceId)
             ?: throw IOException("USB disk oturumu kilitlendi veya bağlantı kesildi.")
         session.fileSystem.openFile(entryId).use { handle ->
-            val out = ByteArrayOutputStream()
+            if (handle.sizeBytes > maxBytes.toLong()) {
+                throw IOException("Dosya bellek aktarım sınırını (${maxBytes / (1024 * 1024)} MB) aşıyor.")
+            }
+            val out = ByteArrayOutputStream(handle.sizeBytes.coerceIn(0L, 4L * 1024 * 1024).toInt())
             val buf = ByteArray(64 * 1024)
             var offset = 0L
             while (offset < handle.sizeBytes && out.size() < maxBytes) {
@@ -368,6 +375,96 @@ class DirectUsbDiskClient(
             }
             out.toByteArray()
         }
+    }
+
+    suspend fun createDocument(
+        source: MediaSourceConfig,
+        parentDirId: String,
+        fileName: String,
+        bytes: ByteArray,
+        mimeType: String
+    ): DriveDocument = withContext(Dispatchers.IO) {
+        val session = DirectUsbMediaRegistry.getSession(source.id)
+            ?: throw IOException("USB disk oturumu kilitlendi veya bağlantı kesildi.")
+        val targetParent = parentDirId.ifBlank { session.fileSystem.rootDirectoryId }
+        val created = session.fileSystem.createFile(targetParent, fileName, bytes)
+        val resolvedMime = MediaFileClassifier.guessMimeType(created.name, mimeType)
+        DriveDocument(
+            id = created.id,
+            name = created.name,
+            mimeType = resolvedMime,
+            sizeBytes = created.sizeBytes,
+            modifiedTime = formatTimestamp(created.modifiedEpochMs),
+            fileExtension = MediaFileClassifier.extensionOf(created.name).ifBlank { null },
+            kind = MediaFileClassifier.classifyDocumentKind(created.name, resolvedMime),
+            parentFolderId = targetParent,
+            sourceId = source.id,
+            remotePathOrUrl = created.id,
+            isReadOnlySource = !session.fileSystem.isWritable
+        )
+    }
+
+    suspend fun createFolder(
+        source: MediaSourceConfig,
+        parentDirId: String,
+        folderName: String
+    ): String = withContext(Dispatchers.IO) {
+        val session = DirectUsbMediaRegistry.getSession(source.id)
+            ?: throw IOException("USB disk oturumu kilitlendi veya bağlantı kesildi.")
+        val targetParent = parentDirId.ifBlank { session.fileSystem.rootDirectoryId }
+        session.fileSystem.createDirectory(targetParent, folderName).id
+    }
+
+    suspend fun deleteEntry(
+        sourceId: String,
+        parentDirId: String,
+        entryId: String,
+        name: String
+    ) = withContext(Dispatchers.IO) {
+        val session = DirectUsbMediaRegistry.getSession(sourceId)
+            ?: throw IOException("USB disk oturumu kilitlendi veya bağlantı kesildi.")
+        val targetParent = parentDirId.ifBlank { session.fileSystem.rootDirectoryId }
+        session.fileSystem.deleteEntry(targetParent, entryId, name)
+    }
+
+    suspend fun renameEntry(
+        sourceId: String,
+        parentDirId: String,
+        entryId: String,
+        oldName: String,
+        newName: String
+    ): VirtualUsbEntry = withContext(Dispatchers.IO) {
+        val session = DirectUsbMediaRegistry.getSession(sourceId)
+            ?: throw IOException("USB disk oturumu kilitlendi veya bağlantı kesildi.")
+        val targetParent = parentDirId.ifBlank { session.fileSystem.rootDirectoryId }
+        session.fileSystem.renameEntry(targetParent, entryId, oldName, newName)
+    }
+
+    suspend fun moveEntry(
+        sourceId: String,
+        sourceParentDirId: String,
+        entryId: String,
+        name: String,
+        destParentDirId: String
+    ): VirtualUsbEntry = withContext(Dispatchers.IO) {
+        val session = DirectUsbMediaRegistry.getSession(sourceId)
+            ?: throw IOException("USB disk oturumu kilitlendi veya bağlantı kesildi.")
+        val srcParent = sourceParentDirId.ifBlank { session.fileSystem.rootDirectoryId }
+        val dstParent = destParentDirId.ifBlank { session.fileSystem.rootDirectoryId }
+        session.fileSystem.moveEntry(srcParent, entryId, name, dstParent)
+    }
+
+    suspend fun writeDocumentBytes(
+        sourceId: String,
+        parentDirId: String,
+        entryId: String,
+        name: String,
+        bytes: ByteArray
+    ): VirtualUsbEntry = withContext(Dispatchers.IO) {
+        val session = DirectUsbMediaRegistry.getSession(sourceId)
+            ?: throw IOException("USB disk oturumu kilitlendi veya bağlantı kesildi.")
+        val targetParent = parentDirId.ifBlank { session.fileSystem.rootDirectoryId }
+        session.fileSystem.updateFileContent(targetParent, entryId, name, bytes)
     }
 
     suspend fun peekFirstMedia(source: MediaSourceConfig, directoryId: String): FolderCoverMedia? {

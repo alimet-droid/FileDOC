@@ -201,6 +201,46 @@ class DiskCryptoEngineTest {
         assertArrayEquals(vekPayload, entries[1].data)
     }
 
+    @Test
+    fun bitLockerCbc128And256_encryptDecryptRoundTrip() {
+        val fvek128 = ByteArray(16) { (it * 13 + 7).toByte() }
+        val fvek256 = ByteArray(32) { (it * 19 + 3).toByte() }
+        val sector512 = ByteArray(512) { ((it * 29 + 11) and 0xFF).toByte() }
+        val sector4096 = ByteArray(4096) { ((it * 37 + 5) and 0xFF).toByte() }
+
+        val enc128 = DiskCryptoEngine.bitLockerCbcEncryptSector(fvek128, 4096L, sector512)
+        assertFalse(sector512.contentEquals(enc128))
+        val dec128 = DiskCryptoEngine.bitLockerCbcDecryptSector(fvek128, 4096L, enc128)
+        assertArrayEquals(sector512, dec128)
+
+        val enc256 = DiskCryptoEngine.bitLockerCbcEncryptSector(fvek256, 8192L, sector4096)
+        assertFalse(sector4096.contentEquals(enc256))
+        val dec256 = DiskCryptoEngine.bitLockerCbcDecryptSector(fvek256, 8192L, enc256)
+        assertArrayEquals(sector4096, dec256)
+
+        // Different sector offset must not decrypt identically
+        val wrongOffset = DiskCryptoEngine.bitLockerCbcDecryptSector(fvek128, 4608L, enc128)
+        assertFalse(sector512.contentEquals(wrongOffset))
+    }
+
+    @Test
+    fun bitLockerElephantDiffuser_encryptDecryptRoundTripFor512And4096Sectors() {
+        val fvek = ByteArray(32) { (it * 11 + 1).toByte() }
+        val diffuserKey = ByteArray(32) { (it * 23 + 9).toByte() }
+
+        val sector512 = ByteArray(512) { ((it * 41 + 17) and 0xFF).toByte() }
+        val enc512 = DiskCryptoEngine.bitLockerElephantEncryptSector(fvek, diffuserKey, 512L * 128L, sector512)
+        assertFalse(sector512.contentEquals(enc512))
+        val dec512 = DiskCryptoEngine.bitLockerElephantDecryptSector(fvek, diffuserKey, 512L * 128L, enc512)
+        assertArrayEquals(sector512, dec512)
+
+        val sector4096 = ByteArray(4096) { ((it * 53 + 21) and 0xFF).toByte() }
+        val enc4096 = DiskCryptoEngine.bitLockerElephantEncryptSector(fvek, diffuserKey, 4096L * 42L, sector4096)
+        assertFalse(sector4096.contentEquals(enc4096))
+        val dec4096 = DiskCryptoEngine.bitLockerElephantDecryptSector(fvek, diffuserKey, 4096L * 42L, enc4096)
+        assertArrayEquals(sector4096, dec4096)
+    }
+
     private fun hex(s: String): ByteArray {
         return ByteArray(s.length / 2) { i ->
             s.substring(i * 2, i * 2 + 2).toInt(16).toByte()

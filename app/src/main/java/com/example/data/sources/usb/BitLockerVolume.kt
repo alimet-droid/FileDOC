@@ -37,12 +37,12 @@ object BitLockerVolume {
     private const val PROTECTION_RECOVERY_PASSWORD = 0x0800
     private const val PROTECTION_PASSWORD = 0x2000
 
-    private const val CIPHER_AES_128_CBC_DIFFUSER = 0x8000
-    private const val CIPHER_AES_256_CBC_DIFFUSER = 0x8001
-    private const val CIPHER_AES_128_CBC = 0x8002
-    private const val CIPHER_AES_256_CBC = 0x8003
-    private const val CIPHER_AES_128_XTS = 0x8004
-    private const val CIPHER_AES_256_XTS = 0x8005
+    internal const val CIPHER_AES_128_CBC_DIFFUSER = 0x8000
+    internal const val CIPHER_AES_256_CBC_DIFFUSER = 0x8001
+    internal const val CIPHER_AES_128_CBC = 0x8002
+    internal const val CIPHER_AES_256_CBC = 0x8003
+    internal const val CIPHER_AES_128_XTS = 0x8004
+    internal const val CIPHER_AES_256_XTS = 0x8005
 
     private data class FveMetadata(
         val sectorSize: Int,
@@ -164,7 +164,8 @@ object BitLockerVolume {
             cipherMethod = effectiveCipher,
             fvekRaw = fvekRaw,
             backupHeaderOffset = meta.backupHeaderOffset,
-            backupHeaderSectorCount = meta.backupHeaderSectorCount
+            backupHeaderSectorCount = meta.backupHeaderSectorCount,
+            protectedMetadataRanges = meta.metadataBlockOffsets.map { it until (it + meta.metadataBlockSize.toLong()) }
         )
 
         val volTitle = meta.description.ifBlank { "BitLocker Disk" }
@@ -419,21 +420,24 @@ object BitLockerVolume {
     /**
      * Random-access decrypted [BlockDevice] over a BitLocker-encrypted partition.
      */
-    private class BitLockerDecryptedBlockDevice(
+    internal class BitLockerDecryptedBlockDevice(
         private val encryptedPartition: BlockDevice,
         private val sectorSize: Int,
         private val cipherMethod: Int,
         private val fvekRaw: ByteArray,
         private val backupHeaderOffset: Long,
-        private val backupHeaderSectorCount: Int
+        private val backupHeaderSectorCount: Int,
+        private val protectedMetadataRanges: List<LongRange> = emptyList()
     ) : BlockDevice {
         override val blockSize: Int = sectorSize
         override val totalBlocks: Long = encryptedPartition.sizeBytes / sectorSize.toLong()
+        override val isWritable: Boolean get() = encryptedPartition.isWritable
 
         private val backupAreaByteLen: Long = backupHeaderSectorCount.toLong() * sectorSize.toLong()
         private val xtsLock = Any()
 
         private val xtsDecCipher: Cipher?
+        private val xtsEncCipher: Cipher?
         private val xtsTweakCipher: Cipher?
         private val cbcKey: ByteArray
         private val diffuserKey: ByteArray?
@@ -445,6 +449,9 @@ object BitLockerVolume {
                     val k2 = if (fvekRaw.size >= 48) fvekRaw.copyOfRange(32, 48) else fvekRaw.copyOfRange(16, 32)
                     xtsDecCipher = Cipher.getInstance("AES/ECB/NoPadding").apply {
                         init(Cipher.DECRYPT_MODE, SecretKeySpec(k1, "AES"))
+                    }
+                    xtsEncCipher = Cipher.getInstance("AES/ECB/NoPadding").apply {
+                        init(Cipher.ENCRYPT_MODE, SecretKeySpec(k1, "AES"))
                     }
                     xtsTweakCipher = Cipher.getInstance("AES/ECB/NoPadding").apply {
                         init(Cipher.ENCRYPT_MODE, SecretKeySpec(k2, "AES"))
@@ -458,6 +465,9 @@ object BitLockerVolume {
                     xtsDecCipher = Cipher.getInstance("AES/ECB/NoPadding").apply {
                         init(Cipher.DECRYPT_MODE, SecretKeySpec(k1, "AES"))
                     }
+                    xtsEncCipher = Cipher.getInstance("AES/ECB/NoPadding").apply {
+                        init(Cipher.ENCRYPT_MODE, SecretKeySpec(k1, "AES"))
+                    }
                     xtsTweakCipher = Cipher.getInstance("AES/ECB/NoPadding").apply {
                         init(Cipher.ENCRYPT_MODE, SecretKeySpec(k2, "AES"))
                     }
@@ -466,24 +476,28 @@ object BitLockerVolume {
                 }
                 CIPHER_AES_128_CBC_DIFFUSER -> {
                     xtsDecCipher = null
+                    xtsEncCipher = null
                     xtsTweakCipher = null
                     cbcKey = fvekRaw.copyOfRange(0, 16)
                     diffuserKey = if (fvekRaw.size >= 64) fvekRaw.copyOfRange(32, 64) else null
                 }
                 CIPHER_AES_256_CBC_DIFFUSER -> {
                     xtsDecCipher = null
+                    xtsEncCipher = null
                     xtsTweakCipher = null
                     cbcKey = fvekRaw.copyOfRange(0, 32)
                     diffuserKey = if (fvekRaw.size >= 64) fvekRaw.copyOfRange(32, 64) else null
                 }
                 CIPHER_AES_128_CBC -> {
                     xtsDecCipher = null
+                    xtsEncCipher = null
                     xtsTweakCipher = null
                     cbcKey = fvekRaw.copyOfRange(0, 16)
                     diffuserKey = null
                 }
                 else -> {
                     xtsDecCipher = null
+                    xtsEncCipher = null
                     xtsTweakCipher = null
                     cbcKey = fvekRaw.copyOfRange(0, minOf(32, fvekRaw.size))
                     diffuserKey = null
@@ -518,6 +532,95 @@ object BitLockerVolume {
                 pos += take
             }
             return copied
+        }
+
+        override fun writeAt(byteOffset: Long, src: ByteArray, srcOffset: Int, length: Int) {
+            if (length <= 0) return
+            if (!encryptedPartition.isWritable) {
+                throw IOException("USB disk yazma desteklemiyor.")
+            }
+            if (byteOffset < 0L || byteOffset + length.toLong() > sizeBytes) {
+                throw IOException("BitLocker bölümü sınırları dışına yazma engellendi.")
+            }
+
+            var written = 0
+            var pos = byteOffset
+            while (written < length) {
+                val sectorIdx = pos / sectorSize.toLong()
+                val sectorLogicalOffset = sectorIdx * sectorSize.toLong()
+                val offsetInSector = (pos - sectorLogicalOffset).toInt()
+                val take = minOf(sectorSize - offsetInSector, length - written)
+
+                val physicalWriteOffset = if (backupHeaderOffset > 0L && sectorLogicalOffset < backupAreaByteLen) {
+                    backupHeaderOffset + sectorLogicalOffset
+                } else {
+                    sectorLogicalOffset
+                }
+
+                // Never allow overwriting the physical -FVE-FS- boot header or any BitLocker FVE metadata block
+                if (physicalWriteOffset == 0L || isInsideProtectedMetadata(physicalWriteOffset, sectorSize)) {
+                    throw IOException("BitLocker şifreleme başlığına yazma güvenlik nedeniyle engellendi.")
+                }
+
+                val plainSector = if (offsetInSector == 0 && take == sectorSize) {
+                    src.copyOfRange(srcOffset + written, srcOffset + written + sectorSize)
+                } else {
+                    val existingEnc = encryptedPartition.readExact(physicalWriteOffset, sectorSize)
+                    val existingDec = decryptSector(sectorLogicalOffset, existingEnc)
+                    System.arraycopy(src, srcOffset + written, existingDec, offsetInSector, take)
+                    existingDec
+                }
+
+                val encryptedSector = encryptSector(sectorLogicalOffset, plainSector)
+                encryptedPartition.writeAt(physicalWriteOffset, encryptedSector, 0, sectorSize)
+
+                written += take
+                pos += take
+            }
+        }
+
+        override fun flush() {
+            encryptedPartition.flush()
+        }
+
+        private fun isInsideProtectedMetadata(physicalOffset: Long, len: Int): Boolean {
+            val end = physicalOffset + len.toLong()
+            return protectedMetadataRanges.any { range ->
+                physicalOffset <= range.last && end > range.first
+            }
+        }
+
+        private fun encryptSector(logicalByteOffset: Long, plainSector: ByteArray): ByteArray {
+            val eCipher = xtsEncCipher
+            val tCipher = xtsTweakCipher
+            return when {
+                eCipher != null && tCipher != null -> {
+                    val sectorNumber = logicalByteOffset / sectorSize.toLong()
+                    synchronized(xtsLock) {
+                        DiskCryptoEngine.aesXtsEncryptUnitWithCiphers(
+                            encDataCipher = eCipher,
+                            encTweakCipher = tCipher,
+                            tweakValue = sectorNumber,
+                            plaintext = plainSector
+                        )
+                    }
+                }
+                diffuserKey != null -> {
+                    DiskCryptoEngine.bitLockerElephantEncryptSector(
+                        fvek = cbcKey,
+                        diffuserKey = diffuserKey,
+                        sectorByteOffset = logicalByteOffset,
+                        plaintext = plainSector
+                    )
+                }
+                else -> {
+                    DiskCryptoEngine.bitLockerCbcEncryptSector(
+                        fvek = cbcKey,
+                        sectorByteOffset = logicalByteOffset,
+                        plaintext = plainSector
+                    )
+                }
+            }
         }
 
         private fun decryptSector(logicalByteOffset: Long, encSector: ByteArray): ByteArray {

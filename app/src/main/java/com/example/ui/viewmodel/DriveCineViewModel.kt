@@ -132,6 +132,7 @@ data class BrowserUiState(
     val activeSourceId: String = MediaSourceConfig.LOCAL_DEVICE_ID,
     val activeSourceType: MediaSourceType = MediaSourceType.LOCAL_DEVICE_STORAGE,
     val activeSourceName: String = "Dahili Depolama",
+    val isActiveSourceWritable: Boolean = true,
     val breadcrumbs: List<FolderBreadcrumb> = listOf(
         FolderBreadcrumb("", "Dahili Depolama")
     ),
@@ -162,9 +163,9 @@ data class BrowserUiState(
                 MediaSourceType.SMB_NAS,
                 MediaSourceType.INTERNAL_STORAGE,
                 MediaSourceType.USB_STORAGE -> true
+                MediaSourceType.USB_DIRECT_DISK -> isActiveSourceWritable
                 MediaSourceType.GOOGLE_DRIVE,
-                MediaSourceType.HTTP_SERVER,
-                MediaSourceType.USB_DIRECT_DISK -> false
+                MediaSourceType.HTTP_SERVER -> false
             }
         }
 
@@ -177,9 +178,9 @@ data class BrowserUiState(
                 MediaSourceType.SMB_NAS,
                 MediaSourceType.INTERNAL_STORAGE,
                 MediaSourceType.USB_STORAGE -> true
+                MediaSourceType.USB_DIRECT_DISK -> isActiveSourceWritable
                 MediaSourceType.GOOGLE_DRIVE,
-                MediaSourceType.HTTP_SERVER,
-                MediaSourceType.USB_DIRECT_DISK -> false
+                MediaSourceType.HTTP_SERVER -> false
             }
         }
 }
@@ -795,6 +796,19 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
         return findAllExternalSources().firstOrNull { it.id == activeId }
     }
 
+    private fun isSourceWritable(sourceId: String, type: MediaSourceType): Boolean {
+        return when (type) {
+            MediaSourceType.LOCAL_DEVICE_STORAGE,
+            MediaSourceType.WEBDAV,
+            MediaSourceType.SMB_NAS,
+            MediaSourceType.INTERNAL_STORAGE,
+            MediaSourceType.USB_STORAGE -> true
+            MediaSourceType.USB_DIRECT_DISK -> directUsbClient.isWritable(sourceId)
+            MediaSourceType.GOOGLE_DRIVE,
+            MediaSourceType.HTTP_SERVER -> false
+        }
+    }
+
     fun selectSource(sourceId: String) {
         clearSelection()
         val effectiveId = if (sourceId == MediaSourceConfig.GOOGLE_DRIVE_ID) {
@@ -810,6 +824,7 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
                 activeSourceId = source.id,
                 activeSourceType = source.type,
                 activeSourceName = source.name,
+                isActiveSourceWritable = isSourceWritable(source.id, source.type),
                 breadcrumbs = listOf(FolderBreadcrumb(rootFolderId, source.name)),
                 isSearchActive = false,
                 searchQuery = "",
@@ -866,6 +881,7 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
                         activeSourceId = cleaned.id,
                         activeSourceType = cleaned.type,
                         activeSourceName = cleaned.name,
+                        isActiveSourceWritable = isSourceWritable(cleaned.id, cleaned.type),
                         breadcrumbs = listOf(FolderBreadcrumb(rootFolderId, cleaned.name)),
                         isSearchActive = false,
                         searchQuery = "",
@@ -912,6 +928,7 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
                     activeSourceId = config.id,
                     activeSourceType = config.type,
                     activeSourceName = config.name,
+                    isActiveSourceWritable = isSourceWritable(config.id, config.type),
                     breadcrumbs = listOf(FolderBreadcrumb(config.treeUri, config.name)),
                     isSearchActive = false,
                     searchQuery = "",
@@ -1028,6 +1045,8 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
             _mountedDirectUsbSources.update { current ->
                 current.filterNot { it.id == config.id } + config
             }
+            val writableNow = directUsbClient.isWritable(config.id)
+            val modeSuffix = if (writableNow) "Okuma/Yazma" else "Salt Okunur"
             clearSelection()
             _browserState.update {
                 it.copy(
@@ -1035,11 +1054,12 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
                     activeSourceId = config.id,
                     activeSourceType = MediaSourceType.USB_DIRECT_DISK,
                     activeSourceName = config.name,
+                    isActiveSourceWritable = writableNow,
                     breadcrumbs = listOf(FolderBreadcrumb(rootDirId, config.name)),
                     isSearchActive = false,
                     searchQuery = "",
                     errorMessage = null,
-                    snackbarMessage = "${config.name} (${config.shareName}) açıldı"
+                    snackbarMessage = "${config.name} (${config.shareName} • $modeSuffix) açıldı"
                 )
             }
             syncActiveTabFromBrowserState()
@@ -1124,6 +1144,7 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
                     activeSourceId = MediaSourceConfig.LOCAL_DEVICE_ID,
                     activeSourceType = MediaSourceType.LOCAL_DEVICE_STORAGE,
                     activeSourceName = "Dahili Depolama",
+                    isActiveSourceWritable = true,
                     breadcrumbs = listOf(FolderBreadcrumb(rootPath, tabTitle)),
                     fileFilterMode = FileFilterMode.ALL,
                     isSearchActive = false,
@@ -1644,6 +1665,7 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
 
                 _browserState.update { current ->
                     current.copy(
+                        isActiveSourceWritable = isSourceWritable(current.activeSourceId, current.activeSourceType),
                         folders = if (reset) result.folders else (current.folders + result.folders).distinctBy { it.id },
                         videos = if (reset) result.videos else (current.videos + result.videos).distinctBy { it.id },
                         images = if (reset) result.images else (current.images + result.images).distinctBy { it.id },
@@ -2115,19 +2137,20 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
                     editedText.toByteArray(Charsets.UTF_8)
                 }
             }
-            writeBytesForDocument(doc, encodedBytes)
-            val cacheFile = writeDocumentToCacheFile(doc, encodedBytes)
+            val updatedDoc = writeBytesForDocument(doc, encodedBytes)
+            val cacheFile = writeDocumentToCacheFile(updatedDoc, encodedBytes)
             _documentSession.update {
                 it?.copy(
+                    document = updatedDoc,
                     isSaving = false,
                     initialText = editedText,
                     localCacheFilePath = cacheFile.absolutePath,
-                    originalDocxBytes = if (doc.kind == DocumentKind.DOCX) encodedBytes else it.originalDocxBytes,
+                    originalDocxBytes = if (updatedDoc.kind == DocumentKind.DOCX) encodedBytes else it.originalDocxBytes,
                     rawBytesSize = encodedBytes.size.toLong()
                 )
             }
             refresh()
-            Result.success("${doc.name} kaydedildi")
+            Result.success("${updatedDoc.name} kaydedildi")
         } catch (e: Exception) {
             _documentSession.update { it?.copy(isSaving = false) }
             Result.failure(e)
@@ -2195,6 +2218,8 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
                     MediaSourceType.SMB_NAS -> smbNasClient.createDocument(source, parentId, fileName, initialBytes, mime)
                     MediaSourceType.INTERNAL_STORAGE, MediaSourceType.USB_STORAGE ->
                         usbClient.createDocument(source, parentId, fileName, mime, initialBytes)
+                    MediaSourceType.USB_DIRECT_DISK ->
+                        directUsbClient.createDocument(source, parentId, fileName, initialBytes, mime)
                     null, MediaSourceType.GOOGLE_DRIVE ->
                         repository.createDocument(parentId.ifBlank { DriveRepository.ROOT_FOLDER_ID }, fileName, initialBytes, mime)
                     else -> throw IOException("Bu kaynak salt okunurdur.")
@@ -2221,6 +2246,8 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
                     MediaSourceType.SMB_NAS -> smbNasClient.createFolder(source, parentId, folderName)
                     MediaSourceType.INTERNAL_STORAGE, MediaSourceType.USB_STORAGE ->
                         usbClient.createFolder(source, parentId, folderName)
+                    MediaSourceType.USB_DIRECT_DISK ->
+                        directUsbClient.createFolder(source, parentId, folderName)
                     null, MediaSourceType.GOOGLE_DRIVE ->
                         repository.createFolder(parentId.ifBlank { DriveRepository.ROOT_FOLDER_ID }, folderName)
                     else -> throw IOException("Bu kaynak salt okunurdur.")
@@ -2260,15 +2287,44 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    private suspend fun writeBytesForDocument(doc: DriveDocument, bytes: ByteArray) {
+    private suspend fun writeBytesForDocument(doc: DriveDocument, bytes: ByteArray): DriveDocument {
         val source = findAllExternalSources().firstOrNull { it.id == doc.sourceId }
         val targetId = doc.remotePathOrUrl ?: doc.id
-        when (source?.type) {
-            MediaSourceType.LOCAL_DEVICE_STORAGE -> localClient.writeBytes(targetId, bytes)
-            MediaSourceType.WEBDAV -> webDavClient.uploadDocumentBytes(source, targetId, bytes, doc.mimeType)
-            MediaSourceType.SMB_NAS -> smbNasClient.writeDocumentBytes(source, targetId, bytes)
-            MediaSourceType.INTERNAL_STORAGE, MediaSourceType.USB_STORAGE -> usbClient.writeDocumentBytes(targetId, bytes)
-            null, MediaSourceType.GOOGLE_DRIVE -> repository.uploadDocumentBytes(targetId, bytes, doc.mimeType)
+        return when (source?.type) {
+            MediaSourceType.LOCAL_DEVICE_STORAGE -> {
+                localClient.writeBytes(targetId, bytes)
+                doc.copy(sizeBytes = bytes.size.toLong())
+            }
+            MediaSourceType.WEBDAV -> {
+                webDavClient.uploadDocumentBytes(source, targetId, bytes, doc.mimeType)
+                doc.copy(sizeBytes = bytes.size.toLong())
+            }
+            MediaSourceType.SMB_NAS -> {
+                smbNasClient.writeDocumentBytes(source, targetId, bytes)
+                doc.copy(sizeBytes = bytes.size.toLong())
+            }
+            MediaSourceType.INTERNAL_STORAGE, MediaSourceType.USB_STORAGE -> {
+                usbClient.writeDocumentBytes(targetId, bytes)
+                doc.copy(sizeBytes = bytes.size.toLong())
+            }
+            MediaSourceType.USB_DIRECT_DISK -> {
+                val updatedEntry = directUsbClient.writeDocumentBytes(
+                    sourceId = source.id,
+                    parentDirId = doc.parentFolderId.orEmpty(),
+                    entryId = targetId,
+                    name = doc.name,
+                    bytes = bytes
+                )
+                doc.copy(
+                    id = updatedEntry.id,
+                    remotePathOrUrl = updatedEntry.id,
+                    sizeBytes = updatedEntry.sizeBytes
+                )
+            }
+            null, MediaSourceType.GOOGLE_DRIVE -> {
+                repository.uploadDocumentBytes(targetId, bytes, doc.mimeType)
+                doc.copy(sizeBytes = bytes.size.toLong())
+            }
             else -> throw IOException("Bu kaynak salt okunurdur. 'Farklı Kaydet' ile cihaza kaydedebilirsiniz.")
         }
     }
@@ -2351,6 +2407,7 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
                     activeSourceId = MediaSourceConfig.LOCAL_DEVICE_ID,
                     activeSourceType = MediaSourceType.LOCAL_DEVICE_STORAGE,
                     activeSourceName = "Dahili Depolama",
+                    isActiveSourceWritable = true,
                     breadcrumbs = crumbs,
                     isSearchActive = false,
                     searchQuery = "",
@@ -2392,6 +2449,7 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
                 activeSourceId = MediaSourceConfig.LOCAL_DEVICE_ID,
                 activeSourceType = MediaSourceType.LOCAL_DEVICE_STORAGE,
                 activeSourceName = volume.name,
+                isActiveSourceWritable = true,
                 breadcrumbs = crumbs,
                 isSearchActive = false,
                 searchQuery = "",
@@ -2437,6 +2495,7 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
                 activeSourceId = target.sourceId,
                 activeSourceType = target.sourceType,
                 activeSourceName = target.sourceName,
+                isActiveSourceWritable = isSourceWritable(target.sourceId, target.sourceType),
                 breadcrumbs = target.breadcrumbs,
                 fileFilterMode = target.fileFilterMode,
                 isSearchActive = false,
@@ -2536,8 +2595,7 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun buildManagedItemFromFolder(folder: DriveFolder): FileManagerItem {
         val state = _browserState.value
-        val readOnly = state.activeSourceType == MediaSourceType.HTTP_SERVER ||
-            state.activeSourceType == MediaSourceType.USB_DIRECT_DISK
+        val readOnly = !isSourceWritable(state.activeSourceId, state.activeSourceType)
         return FileManagerItem(
             key = folderSelectionKey(folder.id),
             kind = ManagedItemKind.FOLDER,
@@ -2556,13 +2614,13 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun buildManagedItemFromVideo(video: DriveVideo): FileManagerItem {
         val state = _browserState.value
-        val readOnly = state.activeSourceType == MediaSourceType.HTTP_SERVER ||
-            state.activeSourceType == MediaSourceType.USB_DIRECT_DISK
+        val resolvedSourceId = video.sourceId ?: state.activeSourceId
+        val readOnly = !isSourceWritable(resolvedSourceId, state.activeSourceType)
         return FileManagerItem(
             key = videoSelectionKey(video.id),
             kind = ManagedItemKind.VIDEO,
             name = video.name,
-            sourceId = video.sourceId ?: state.activeSourceId,
+            sourceId = resolvedSourceId,
             sourceType = state.activeSourceType,
             nativeId = video.nativeId ?: video.customStreamUrl ?: video.id,
             parentFolderId = video.parentFolderId ?: state.breadcrumbs.lastOrNull()?.id,
@@ -2576,13 +2634,13 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun buildManagedItemFromImage(image: DriveImage): FileManagerItem {
         val state = _browserState.value
-        val readOnly = state.activeSourceType == MediaSourceType.HTTP_SERVER ||
-            state.activeSourceType == MediaSourceType.USB_DIRECT_DISK
+        val resolvedSourceId = image.sourceId ?: state.activeSourceId
+        val readOnly = !isSourceWritable(resolvedSourceId, state.activeSourceType)
         return FileManagerItem(
             key = imageSelectionKey(image.id),
             kind = ManagedItemKind.IMAGE,
             name = image.name,
-            sourceId = image.sourceId ?: state.activeSourceId,
+            sourceId = resolvedSourceId,
             sourceType = state.activeSourceType,
             nativeId = image.nativeId ?: image.customMediaUrl ?: image.id,
             parentFolderId = image.parentFolderId ?: state.breadcrumbs.lastOrNull()?.id,
@@ -2963,6 +3021,7 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
                                     MediaSourceType.GOOGLE_DRIVE -> repository.createDocument(destFolderId, name, bytes, mime)
                                     MediaSourceType.WEBDAV -> webDavClient.createDocument(source!!, destFolderId, name, bytes, mime)
                                     MediaSourceType.SMB_NAS -> smbNasClient.createDocument(source!!, destFolderId, name, bytes, mime)
+                                    MediaSourceType.USB_DIRECT_DISK -> directUsbClient.createDocument(source!!, destFolderId, name, bytes, mime)
                                     else -> throw IOException("Kaynak salt okunur.")
                                 }
                                 count++
@@ -3169,6 +3228,7 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
                 activeSourceId = bookmark.sourceId,
                 activeSourceType = bookmark.sourceType,
                 activeSourceName = bookmark.sourceName.ifBlank { rootName },
+                isActiveSourceWritable = isSourceWritable(bookmark.sourceId, bookmark.sourceType),
                 breadcrumbs = crumbs,
                 isSearchActive = false,
                 searchQuery = "",

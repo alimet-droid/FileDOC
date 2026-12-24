@@ -57,7 +57,16 @@ class FileTransferEngine(
                 val src = requireSource(item.sourceId)
                 smbNasClient.renameItem(src, item.nativeId, cleanName)
             }
-            MediaSourceType.HTTP_SERVER, MediaSourceType.USB_DIRECT_DISK -> {
+            MediaSourceType.USB_DIRECT_DISK -> {
+                directUsbClient.renameEntry(
+                    sourceId = item.sourceId,
+                    parentDirId = item.parentFolderId.orEmpty(),
+                    entryId = item.nativeId,
+                    oldName = item.name,
+                    newName = cleanName
+                )
+            }
+            MediaSourceType.HTTP_SERVER -> {
                 throw IOException("Bu kaynak salt okunurdur.")
             }
         }
@@ -83,7 +92,7 @@ class FileTransferEngine(
         destFolderId: String,
         onProgress: (completed: Int, total: Int, currentName: String) -> Unit = { _, _, _ -> }
     ): Int = withContext(Dispatchers.IO) {
-        if (!isWritable(destSourceType)) {
+        if (!isWritable(destSourceId, destSourceType)) {
             throw IOException("Hedef konum salt okunurdur. Başka bir klasör veya sekme seçin.")
         }
         val items = clipboard.items
@@ -121,7 +130,7 @@ class FileTransferEngine(
     }
 
     suspend fun duplicateItem(item: FileManagerItem): Unit = withContext(Dispatchers.IO) {
-        if (!isWritable(item.sourceType)) {
+        if (!isWritable(item.sourceId, item.sourceType)) {
             throw IOException("Salt okunur kaynakta çoğaltma yapılamaz.")
         }
         if (item.sourceType == MediaSourceType.LOCAL_DEVICE_STORAGE) {
@@ -168,7 +177,7 @@ class FileTransferEngine(
         zipName: String,
         onProgress: (completed: Int, total: Int, currentName: String) -> Unit = { _, _, _ -> }
     ): Unit = withContext(Dispatchers.IO) {
-        if (!isWritable(destSourceType)) {
+        if (!isWritable(destSourceId, destSourceType)) {
             throw IOException("Hedef klasör salt okunurdur.")
         }
         val safeZipName = zipName.trim().let {
@@ -213,7 +222,7 @@ class FileTransferEngine(
         destFolderId: String,
         onProgress: (completed: Int, total: Int, currentName: String) -> Unit = { _, _, _ -> }
     ): Int = withContext(Dispatchers.IO) {
-        if (!isWritable(destSourceType)) {
+        if (!isWritable(destSourceId, destSourceType)) {
             throw IOException("Hedef klasör salt okunurdur.")
         }
         if (item.sourceType == MediaSourceType.LOCAL_DEVICE_STORAGE &&
@@ -380,7 +389,20 @@ class FileTransferEngine(
                     copyItemCrossSource(item, destSourceId, destSourceType, destFolderId)
                 }
             }
-            MediaSourceType.HTTP_SERVER, MediaSourceType.USB_DIRECT_DISK -> {
+            MediaSourceType.USB_DIRECT_DISK -> {
+                if (mode == ClipboardMode.CUT) {
+                    directUsbClient.moveEntry(
+                        sourceId = destSourceId,
+                        sourceParentDirId = item.parentFolderId.orEmpty(),
+                        entryId = item.nativeId,
+                        name = item.name,
+                        destParentDirId = destFolderId
+                    )
+                } else {
+                    copyItemCrossSource(item, destSourceId, destSourceType, destFolderId)
+                }
+            }
+            MediaSourceType.HTTP_SERVER -> {
                 throw IOException("Salt okunur kaynağa yapıştırılamaz.")
             }
         }
@@ -639,7 +661,15 @@ class FileTransferEngine(
                 val src = requireSource(item.sourceId)
                 smbNasClient.deleteItem(src, item.nativeId, item.isDirectory)
             }
-            MediaSourceType.HTTP_SERVER, MediaSourceType.USB_DIRECT_DISK -> {
+            MediaSourceType.USB_DIRECT_DISK -> {
+                directUsbClient.deleteEntry(
+                    sourceId = item.sourceId,
+                    parentDirId = item.parentFolderId.orEmpty(),
+                    entryId = item.nativeId,
+                    name = item.name
+                )
+            }
+            MediaSourceType.HTTP_SERVER -> {
                 throw IOException("Salt okunur kaynaktan silme yapılamaz.")
             }
         }
@@ -725,7 +755,11 @@ class FileTransferEngine(
                 val src = requireSource(destSourceId)
                 smbNasClient.createDocument(src, destFolderId, fileName, bytes, mimeType)
             }
-            MediaSourceType.HTTP_SERVER, MediaSourceType.USB_DIRECT_DISK -> {
+            MediaSourceType.USB_DIRECT_DISK -> {
+                val src = requireSource(destSourceId)
+                directUsbClient.createDocument(src, destFolderId, fileName, bytes, mimeType)
+            }
+            MediaSourceType.HTTP_SERVER -> {
                 throw IOException("Salt okunur kaynağa yazılamaz.")
             }
         }
@@ -756,7 +790,11 @@ class FileTransferEngine(
                 val src = requireSource(destSourceId)
                 smbNasClient.createFolderReturningPath(src, destFolderId, folderName)
             }
-            MediaSourceType.HTTP_SERVER, MediaSourceType.USB_DIRECT_DISK -> {
+            MediaSourceType.USB_DIRECT_DISK -> {
+                val src = requireSource(destSourceId)
+                directUsbClient.createFolder(src, destFolderId, folderName)
+            }
+            MediaSourceType.HTTP_SERVER -> {
                 throw IOException("Salt okunur kaynakta klasör oluşturulamaz.")
             }
         }
@@ -767,8 +805,12 @@ class FileTransferEngine(
             ?: throw IOException("Depolama kaynağı bulunamadı.")
     }
 
-    private fun isWritable(type: MediaSourceType): Boolean {
-        return type != MediaSourceType.HTTP_SERVER && type != MediaSourceType.USB_DIRECT_DISK
+    private fun isWritable(sourceId: String, type: MediaSourceType): Boolean {
+        return when (type) {
+            MediaSourceType.HTTP_SERVER -> false
+            MediaSourceType.USB_DIRECT_DISK -> directUsbClient.isWritable(sourceId)
+            else -> true
+        }
     }
 
     private fun guardNotIntoSelf(
@@ -779,7 +821,10 @@ class FileTransferEngine(
         if (!item.isDirectory || item.sourceId != destSourceId) return
         val srcId = item.nativeId.trimEnd('/', '\\')
         val dstId = destFolderId.trimEnd('/', '\\')
+        val sameUsbCluster = item.sourceType == MediaSourceType.USB_DIRECT_DISK &&
+            srcId.split(':').getOrNull(1)?.let { it.isNotBlank() && it == dstId.split(':').getOrNull(1) } == true
         if (srcId == dstId ||
+            sameUsbCluster ||
             dstId.startsWith("$srcId/") ||
             dstId.startsWith("$srcId\\")
         ) {

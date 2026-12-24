@@ -14,22 +14,32 @@ data class ApfsVolumeSummary(
 )
 
 /**
- * Pure-Kotlin read-only Apple APFS & APFS (Encrypted) container and volume reader.
+ * Pure-Kotlin read/write Apple APFS & APFS (Encrypted) container and volume driver.
  * Supports GPT/raw APFS containers, latest checkpoint discovery, Container & Volume Keybag
- * AES-128-XTS decryption, PBKDF2-HMAC-SHA256 + RFC 3394 KEK/VEK unwrapping, Object Map B-trees,
- * FS Root B-tree directory listing, and random-access encrypted file extent streaming.
+ * AES-128-XTS decryption/encryption, PBKDF2-HMAC-SHA256 + RFC 3394 KEK/VEK unwrapping,
+ * Space Manager block allocation/deallocation, ExtentRef tracking, Object Map & FS Root B-tree
+ * mutations (delete, cut/move, rename, create folder/file, update content), and random-access
+ * encrypted file extent streaming.
  */
 class ApfsEncryptedVolume private constructor(
     private val device: BlockDevice,
     private val blockSize: Int,
     override val volumeName: String,
     private val isEncrypted: Boolean,
+    private val apsbPaddr: Long,
+    private val apsbBytes: ByteArray,
     private val volOmapRootPaddr: Long,
     private val fsRootTreeOid: Long,
+    private val extRefTreePaddr: Long,
     private val xtsKey1: ByteArray?,
     private val xtsKey2: ByteArray?,
     private val oneKeyMode: Boolean,
     private val useHashedDirRecs: Boolean,
+    private val caseInsensitive: Boolean,
+    private val isVolOmapEncrypted: Boolean,
+    private val isFsTreeEncrypted: Boolean,
+    private val spaceManager: ApfsSpaceManager?,
+    private val canSafelyWrite: Boolean,
     private val xtsUnitSize: Int = 512
 ) : VirtualUsbFileSystem {
 
@@ -43,12 +53,48 @@ class ApfsEncryptedVolume private constructor(
             init(Cipher.DECRYPT_MODE, SecretKeySpec(k1, "AES"))
         }
     }
+    private val encCipher: Cipher? = xtsKey1?.let { k1 ->
+        Cipher.getInstance("AES/ECB/NoPadding").apply {
+            init(Cipher.ENCRYPT_MODE, SecretKeySpec(k1, "AES"))
+        }
+    }
     private val tweakCipher: Cipher? = xtsKey2?.let { k2 ->
         Cipher.getInstance("AES/ECB/NoPadding").apply {
             init(Cipher.ENCRYPT_MODE, SecretKeySpec(k2, "AES"))
         }
     }
     private val cryptoLock = Any()
+
+    private val writeEngine: ApfsWriteEngine? = if (canSafelyWrite && spaceManager != null) {
+        ApfsWriteEngine(
+            device = device,
+            blockSize = blockSize,
+            spaceManager = spaceManager,
+            apsbPaddr = apsbPaddr,
+            apsbBytes = apsbBytes.copyOf(),
+            volOmapRootPaddr = volOmapRootPaddr,
+            fsRootTreeOid = fsRootTreeOid,
+            extRefTreePaddr = extRefTreePaddr,
+            isEncrypted = isEncrypted,
+            isVolOmapEncrypted = isVolOmapEncrypted,
+            isFsTreeEncrypted = isFsTreeEncrypted,
+            useHashedDirRecs = useHashedDirRecs,
+            caseInsensitive = caseInsensitive,
+            defaultFileCryptoId = if (isEncrypted && oneKeyMode) 4L else 0L,
+            readMetadataBlock = { paddr -> readVolumeMetadataBlock(paddr) },
+            encryptBlockForPaddr = { plain, paddr -> encryptRawBlock(plain, paddr) },
+            lookupVolOmap = { oid -> resolveVolumeVirtualOid(oid) },
+            findFsRecords = { objId, type ->
+                findFsRecordsForObject(objId, type).map { it.key to it.value }
+            },
+            listDirEntries = { dirId -> listDirectory(dirId) }
+        )
+    } else {
+        null
+    }
+
+    override val isWritable: Boolean
+        get() = writeEngine != null
 
     override fun listDirectory(directoryId: String): List<VirtualUsbEntry> {
         val parentInode = directoryId.toLongOrNull() ?: 2L
@@ -170,6 +216,46 @@ class ApfsEncryptedVolume private constructor(
         }
     }
 
+    override fun createFile(parentDirId: String, name: String, bytes: ByteArray): VirtualUsbEntry {
+        val engine = writeEngine ?: throw IOException("Bu APFS bölümü salt okunur modda açıldı (anlık görüntü veya korumalı bölüm).")
+        return engine.createFile(parentDirId, name, bytes)
+    }
+
+    override fun createDirectory(parentDirId: String, name: String): VirtualUsbEntry {
+        val engine = writeEngine ?: throw IOException("Bu APFS bölümü salt okunur modda açıldı.")
+        return engine.createDirectory(parentDirId, name)
+    }
+
+    override fun deleteEntry(parentDirId: String, entryId: String, name: String) {
+        val engine = writeEngine ?: throw IOException("Bu APFS bölümü salt okunur modda açıldı.")
+        engine.deleteEntry(parentDirId, entryId, name)
+    }
+
+    override fun renameEntry(parentDirId: String, entryId: String, oldName: String, newName: String): VirtualUsbEntry {
+        val engine = writeEngine ?: throw IOException("Bu APFS bölümü salt okunur modda açıldı.")
+        return engine.renameEntry(parentDirId, entryId, oldName, newName)
+    }
+
+    override fun moveEntry(
+        sourceParentDirId: String,
+        entryId: String,
+        name: String,
+        destParentDirId: String
+    ): VirtualUsbEntry {
+        val engine = writeEngine ?: throw IOException("Bu APFS bölümü salt okunur modda açıldı.")
+        return engine.moveEntry(sourceParentDirId, entryId, name, destParentDirId)
+    }
+
+    override fun updateFileContent(
+        parentDirId: String,
+        entryId: String,
+        name: String,
+        bytes: ByteArray
+    ): VirtualUsbEntry {
+        val engine = writeEngine ?: throw IOException("Bu APFS bölümü salt okunur modda açıldı.")
+        return engine.updateFileContent(parentDirId, entryId, name, bytes)
+    }
+
     override fun close() = Unit
 
     private fun decryptRawBlock(raw: ByteArray, cryptoBlockId: Long): ByteArray {
@@ -190,6 +276,29 @@ class ApfsEncryptedVolume private constructor(
                     length = unitSize
                 )
                 System.arraycopy(dec, 0, out, s * unitSize, unitSize)
+            }
+        }
+        return out
+    }
+
+    private fun encryptRawBlock(plain: ByteArray, cryptoBlockId: Long): ByteArray {
+        val eCipher = encCipher ?: return plain
+        val tCipher = tweakCipher ?: return plain
+        val out = ByteArray(plain.size)
+        val unitSize = xtsUnitSize.coerceIn(512, plain.size)
+        val unitCount = plain.size / unitSize
+        val baseTweak = cryptoBlockId * csFactor
+        synchronized(cryptoLock) {
+            for (s in 0 until unitCount) {
+                val enc = DiskCryptoEngine.aesXtsEncryptUnitWithCiphers(
+                    encDataCipher = eCipher,
+                    encTweakCipher = tCipher,
+                    tweakValue = baseTweak + s.toLong(),
+                    plaintext = plain,
+                    offset = s * unitSize,
+                    length = unitSize
+                )
+                System.arraycopy(enc, 0, out, s * unitSize, unitSize)
             }
         }
         return out
@@ -323,9 +432,12 @@ class ApfsEncryptedVolume private constructor(
         private const val APFS_FS_ONEKEY = 0x00000008L
         private const val APFS_INCOMPAT_CASE_INSENSITIVE = 0x00000001L
         private const val APFS_INCOMPAT_NORMALIZATION_INSENSITIVE = 0x00000008L
+        private const val APFS_INCOMPAT_SEALED_VOLUME = 0x00000020L
         private const val APSB_OFFSET_INCOMPAT_FEATURES = 56
         private const val APSB_OFFSET_OMAP_OID = 128
         private const val APSB_OFFSET_ROOT_TREE_OID = 136
+        private const val APSB_OFFSET_EXTENTREF_TREE_OID = 144
+        private const val APSB_OFFSET_NUM_SNAPSHOTS = 216
         private const val APSB_OFFSET_VOL_UUID = 240
         private const val APSB_OFFSET_FS_FLAGS = 264 // 0x108 in apfs_superblock_t
         private const val APSB_OFFSET_VOLNAME = 704 // 0x2C0 in apfs_superblock_t
@@ -430,9 +542,13 @@ class ApfsEncryptedVolume private constructor(
             val fsFlags = DiskCryptoEngine.readLeLong(apsb, APSB_OFFSET_FS_FLAGS)
             val isEncrypted = (fsFlags and APFS_FS_UNENCRYPTED) == 0L
             val oneKeyMode = (fsFlags and APFS_FS_ONEKEY) != 0L
+            val caseInsensitive = (incompatFeatures and APFS_INCOMPAT_CASE_INSENSITIVE) != 0L
             val useHashedDirRecs = (incompatFeatures and (APFS_INCOMPAT_CASE_INSENSITIVE or APFS_INCOMPAT_NORMALIZATION_INSENSITIVE)) != 0L
+            val isSealedVolume = (incompatFeatures and APFS_INCOMPAT_SEALED_VOLUME) != 0L
+            val numSnapshots = DiskCryptoEngine.readLeLong(apsb, APSB_OFFSET_NUM_SNAPSHOTS)
             val omapOid = DiskCryptoEngine.readLeLong(apsb, APSB_OFFSET_OMAP_OID)
             val rootTreeOid = DiskCryptoEngine.readLeLong(apsb, APSB_OFFSET_ROOT_TREE_OID)
+            val extRefTreePaddr = DiskCryptoEngine.readLeLong(apsb, APSB_OFFSET_EXTENTREF_TREE_OID)
             val volUuid = apsb.copyOfRange(APSB_OFFSET_VOL_UUID, APSB_OFFSET_VOL_UUID + 16)
             val volName = readCString(apsb, APSB_OFFSET_VOLNAME, 256).ifBlank { "APFS Disk" }
 
@@ -440,6 +556,13 @@ class ApfsEncryptedVolume private constructor(
             var xtsK2: ByteArray? = null
             var detectedXtsUnitSize = 512
             var omapBlock = readRawBlock(device, container.blockSize, omapOid)
+            var isVolOmapEncrypted = false
+            var isFsTreeEncrypted = false
+            var vekVerified = !isEncrypted
+            val extraProtectedRanges = mutableListOf<LongRange>()
+            extraProtectedRanges.add(apsbPaddr..apsbPaddr)
+            if (omapOid > 0L) extraProtectedRanges.add(omapOid..omapOid)
+            if (extRefTreePaddr > 0L) extraProtectedRanges.add(extRefTreePaddr..extRefTreePaddr)
 
             if (isEncrypted) {
                 if (password.isNullOrEmpty()) {
@@ -448,6 +571,7 @@ class ApfsEncryptedVolume private constructor(
                 val unlocked = unlockApfsVek(device, container, volUuid, password)
                 val vek = unlocked.vek
                 detectedXtsUnitSize = unlocked.xtsUnitSize
+                unlocked.volKeybagRange?.let { extraProtectedRanges.add(it) }
                 // Standard APFS AES-128-XTS uses 32-byte split VEK (K1 = VEK[0..15], K2 = VEK[16..31])
                 // or 16-byte VEK (K1 = VEK[0..15], K2 = SHA256(K1)[0..15]). Verify via Fletcher-64!
                 val candidatePairs = buildList {
@@ -474,6 +598,7 @@ class ApfsEncryptedVolume private constructor(
                         if (DiskCryptoEngine.verifyApfsFletcher64(dec)) {
                             verifiedPair = pair
                             omapBlock = dec
+                            isVolOmapEncrypted = true
                             break
                         }
                     }
@@ -481,15 +606,16 @@ class ApfsEncryptedVolume private constructor(
 
                 val volOmapTreePaddr = DiskCryptoEngine.readLeLong(omapBlock, 48)
 
-                // 2. If OMAP was unencrypted (common on macOS APFS Encrypted drives), verify the VEK
-                //    key pair directly against the encrypted FS Root B-tree block via Fletcher-64!
-                if (verifiedPair == null && volOmapTreePaddr > 0L) {
+                // 2. Check whether Volume OMAP B-tree / FS Root B-tree nodes are encrypted & verify VEK
+                if (volOmapTreePaddr > 0L) {
                     val fsRootPaddr = lookupOmapBTree(volOmapTreePaddr, rootTreeOid) { p ->
                         val rawNode = readRawBlock(device, container.blockSize, p)
                         if (DiskCryptoEngine.verifyApfsFletcher64(rawNode)) {
                             rawNode
                         } else {
-                            candidatePairs.firstNotNullOfOrNull { (k1, k2) ->
+                            isVolOmapEncrypted = true
+                            val pairsToTry = verifiedPair?.let { listOf(it) } ?: candidatePairs
+                            pairsToTry.firstNotNullOfOrNull { (k1, k2) ->
                                 val d = decryptBlockWithKeys(rawNode, container.blockSize, p, k1, k2, detectedXtsUnitSize)
                                 if (DiskCryptoEngine.verifyApfsFletcher64(d)) {
                                     verifiedPair = k1 to k2
@@ -498,42 +624,70 @@ class ApfsEncryptedVolume private constructor(
                             } ?: rawNode
                         }
                     }
-                    if (verifiedPair == null && fsRootPaddr != null) {
+                    if (fsRootPaddr != null) {
                         val rawFsRoot = readRawBlock(device, container.blockSize, fsRootPaddr)
                         if (!DiskCryptoEngine.verifyApfsFletcher64(rawFsRoot)) {
-                            verifiedPair = candidatePairs.firstOrNull { (k1, k2) ->
+                            isFsTreeEncrypted = true
+                            val pairsToTry = verifiedPair?.let { listOf(it) } ?: candidatePairs
+                            val matched = pairsToTry.firstOrNull { (k1, k2) ->
                                 val dec = decryptBlockWithKeys(rawFsRoot, container.blockSize, fsRootPaddr, k1, k2, detectedXtsUnitSize)
                                 DiskCryptoEngine.verifyApfsFletcher64(dec)
                             }
+                            if (matched != null) verifiedPair = matched
+                        } else if (verifiedPair == null) {
+                            // Unencrypted FS root tree (rare, e.g., metadata unencrypted while data encrypted)
+                            verifiedPair = candidatePairs.first()
                         }
                     }
                 }
 
+                vekVerified = verifiedPair != null
                 val chosen = verifiedPair ?: candidatePairs.first()
                 xtsK1 = chosen.first
                 xtsK2 = chosen.second
             }
 
             val volOmapTreePaddr = DiskCryptoEngine.readLeLong(omapBlock, 48)
+            if (volOmapTreePaddr > 0L) extraProtectedRanges.add(volOmapTreePaddr..volOmapTreePaddr)
+
+            val canWrite = device.isWritable &&
+                numSnapshots == 0L &&
+                !isSealedVolume &&
+                vekVerified &&
+                volOmapTreePaddr > 0L
+            val spaceManager = if (canWrite) {
+                runCatching { ApfsSpaceManager.open(device, extraProtectedRanges) }.getOrNull()
+            } else {
+                null
+            }
 
             return ApfsEncryptedVolume(
                 device = device,
                 blockSize = container.blockSize,
                 volumeName = volName,
                 isEncrypted = isEncrypted,
+                apsbPaddr = apsbPaddr,
+                apsbBytes = apsb,
                 volOmapRootPaddr = volOmapTreePaddr,
                 fsRootTreeOid = rootTreeOid,
+                extRefTreePaddr = extRefTreePaddr,
                 xtsKey1 = xtsK1,
                 xtsKey2 = xtsK2,
                 oneKeyMode = oneKeyMode,
                 useHashedDirRecs = useHashedDirRecs,
+                caseInsensitive = caseInsensitive,
+                isVolOmapEncrypted = isVolOmapEncrypted,
+                isFsTreeEncrypted = isFsTreeEncrypted,
+                spaceManager = spaceManager,
+                canSafelyWrite = canWrite && spaceManager != null,
                 xtsUnitSize = detectedXtsUnitSize
             )
         }
 
         private data class UnlockedVekResult(
             val vek: ByteArray,
-            val xtsUnitSize: Int
+            val xtsUnitSize: Int,
+            val volKeybagRange: LongRange? = null
         )
 
         private data class DecryptedKeybag(
@@ -637,7 +791,10 @@ class ApfsEncryptedVolume private constructor(
                     if (unwrappedVek != null) {
                         return UnlockedVekResult(
                             vek = unwrappedVek,
-                            xtsUnitSize = containerKb.xtsUnitSize
+                            xtsUnitSize = containerKb.xtsUnitSize,
+                            volKeybagRange = if (volKbStart > 0L && volKbCount > 0L) {
+                                volKbStart until (volKbStart + volKbCount)
+                            } else null
                         )
                     }
                 }

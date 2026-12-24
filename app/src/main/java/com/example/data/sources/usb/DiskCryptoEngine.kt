@@ -203,22 +203,32 @@ object DiskCryptoEngine {
         tweakValue: Long,
         plaintext: ByteArray
     ): ByteArray {
-        require(plaintext.size >= 16 && plaintext.size % 16 == 0)
         val encTweakCipher = Cipher.getInstance("AES/ECB/NoPadding")
         encTweakCipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key2, "AES"))
         val encDataCipher = Cipher.getInstance("AES/ECB/NoPadding")
         encDataCipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key1, "AES"))
+        return aesXtsEncryptUnitWithCiphers(encDataCipher, encTweakCipher, tweakValue, plaintext)
+    }
 
+    fun aesXtsEncryptUnitWithCiphers(
+        encDataCipher: Cipher,
+        encTweakCipher: Cipher,
+        tweakValue: Long,
+        plaintext: ByteArray,
+        offset: Int = 0,
+        length: Int = plaintext.size - offset
+    ): ByteArray {
+        require(length >= 16 && length % 16 == 0) { "XTS unit length must be a multiple of 16 bytes" }
         val tweakBytes = ByteArray(16)
         writeLeLong(tweakBytes, 0, tweakValue)
         val t = encTweakCipher.doFinal(tweakBytes)
 
-        val out = ByteArray(plaintext.size)
+        val out = ByteArray(length)
         val buf = ByteArray(16)
         var pos = 0
-        while (pos < plaintext.size) {
+        while (pos < length) {
             for (i in 0 until 16) {
-                buf[i] = (plaintext[pos + i].toInt() xor t[i].toInt()).toByte()
+                buf[i] = (plaintext[offset + pos + i].toInt() xor t[i].toInt()).toByte()
             }
             val enc = encDataCipher.doFinal(buf)
             for (i in 0 until 16) {
@@ -452,6 +462,26 @@ object DiskCryptoEngine {
     }
 
     /**
+     * BitLocker AES-CBC sector encryption (exact inverse of [bitLockerCbcDecryptSector]).
+     */
+    fun bitLockerCbcEncryptSector(
+        fvek: ByteArray,
+        sectorByteOffset: Long,
+        plaintext: ByteArray
+    ): ByteArray {
+        val keySpec = SecretKeySpec(fvek, "AES")
+        val ivInput = ByteArray(16)
+        writeLeLong(ivInput, 0, sectorByteOffset)
+        val ecb = Cipher.getInstance("AES/ECB/NoPadding")
+        ecb.init(Cipher.ENCRYPT_MODE, keySpec)
+        val iv = ecb.doFinal(ivInput)
+
+        val cbc = Cipher.getInstance("AES/CBC/NoPadding")
+        cbc.init(Cipher.ENCRYPT_MODE, keySpec, IvParameterSpec(iv))
+        return cbc.doFinal(plaintext)
+    }
+
+    /**
      * Inverse Elephant Diffuser (BitLocker legacy AES-CBC + Diffuser mode).
      * Applies 3 rounds of inverse Diffuser B followed by 5 rounds of inverse Diffuser A,
      * then XORs the 32-byte sector key stream derived from `sectorByteOffset`.
@@ -517,8 +547,71 @@ object DiskCryptoEngine {
         return out
     }
 
+    /**
+     * Forward Elephant Diffuser + AES-CBC encryption (exact inverse of [bitLockerElephantDecryptSector]).
+     */
+    fun bitLockerElephantEncryptSector(
+        fvek: ByteArray,
+        diffuserKey: ByteArray,
+        sectorByteOffset: Long,
+        plaintext: ByteArray
+    ): ByteArray {
+        val keySpec = SecretKeySpec(diffuserKey, "AES")
+        val ecb = Cipher.getInstance("AES/ECB/NoPadding")
+        ecb.init(Cipher.ENCRYPT_MODE, keySpec)
+        val blk1 = ByteArray(16)
+        writeLeLong(blk1, 0, sectorByteOffset)
+        val blk2 = blk1.copyOf()
+        blk2[15] = 0xFF.toByte()
+        val sectorKey = ecb.doFinal(blk1) + ecb.doFinal(blk2)
+
+        val xored = ByteArray(plaintext.size) { i ->
+            (plaintext[i].toInt() xor sectorKey[i % 32].toInt()).toByte()
+        }
+        val words = IntArray(xored.size / 4) { idx -> readLeInt(xored, idx * 4) }
+        val n = words.size
+
+        // Forward Cycle A (5 rounds, reverse word order)
+        repeat(5) {
+            for (i in n - 1 downTo 0) {
+                val r = when (i and 3) {
+                    1 -> 13
+                    3 -> 9
+                    else -> 0
+                }
+                val prev2 = words[(i - 2 + n) % n]
+                val prev5 = words[(i - 5 + n) % n]
+                words[i] = words[i] - (prev2 xor Integer.rotateLeft(prev5, r))
+            }
+        }
+        // Forward Cycle B (3 rounds, reverse word order)
+        repeat(3) {
+            for (i in n - 1 downTo 0) {
+                val r = when (i and 3) {
+                    1 -> 10
+                    3 -> 25
+                    else -> 0
+                }
+                val prev2 = words[(i - 2 + n) % n]
+                val prev5 = words[(i - 5 + n) % n]
+                words[i] = words[i] - (prev2 xor Integer.rotateLeft(prev5, r))
+            }
+        }
+
+        val diffused = ByteArray(xored.size)
+        for (i in words.indices) {
+            writeLeInt(diffused, i * 4, words[i])
+        }
+        return bitLockerCbcEncryptSector(fvek, sectorByteOffset, diffused)
+    }
+
     fun readLeUShort(data: ByteArray, offset: Int): Int {
         return (data[offset].toInt() and 0xFF) or ((data[offset + 1].toInt() and 0xFF) shl 8)
+    }
+
+    fun writeLeUShort(data: ByteArray, offset: Int, value: Int) {
+        data[offset] = (value and 0xFF).toByte()
+        data[offset + 1] = ((value ushr 8) and 0xFF).toByte()
     }
 
     fun readLeInt(data: ByteArray, offset: Int): Int {
