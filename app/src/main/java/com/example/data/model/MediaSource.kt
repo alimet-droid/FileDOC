@@ -60,6 +60,7 @@ data class MediaSourceConfig(
     companion object {
         const val LOCAL_DEVICE_ID = "local_device_storage"
         const val GOOGLE_DRIVE_ID = "google_drive"
+        const val TEMP_PREVIEW_ID = "__internal_temp_preview__"
     }
 }
 
@@ -75,6 +76,10 @@ enum class DocumentKind {
     CSV,
     PDF,
     DOCX,
+    DOC,
+    RTF,
+    ODT,
+    EPUB,
     XLSX,
     PPTX,
     AUDIO,
@@ -99,10 +104,10 @@ object MediaFileClassifier {
     val MARKDOWN_EXTENSIONS = setOf("md", "markdown", "mdown")
     val CSV_EXTENSIONS = setOf("csv", "tsv")
     val PLAIN_TEXT_EXTENSIONS = setOf(
-        "txt", "log", "rtf", "ini", "cfg", "conf", "env", "properties", "gitignore", "srt", "vtt", "ass", "ssa"
+        "txt", "log", "ini", "cfg", "conf", "env", "properties", "gitignore", "srt", "vtt", "ass", "ssa", "nfo", "readme"
     )
     val CODE_EXTENSIONS = setOf(
-        "json", "xml", "yaml", "yml", "toml", "html", "htm", "css", "scss", "js", "jsx", "ts", "tsx",
+        "json", "xml", "yaml", "yml", "toml", "html", "htm", "xhtml", "css", "scss", "js", "jsx", "ts", "tsx",
         "kt", "kts", "java", "py", "rb", "go", "rs", "c", "h", "cpp", "hpp", "cs", "swift", "php",
         "sh", "bash", "zsh", "sql", "gradle", "dart", "lua", "r", "tex"
     )
@@ -138,14 +143,25 @@ object MediaFileClassifier {
         val mime = mimeType.orEmpty().lowercase()
         return when {
             ext == "pdf" || mime == "application/pdf" -> DocumentKind.PDF
-            ext == "docx" || mime == "application/vnd.openxmlformats-officedocument.wordprocessingml.document" ||
+            ext in setOf("docx", "docm", "dotx") ||
+                mime == "application/vnd.openxmlformats-officedocument.wordprocessingml.document" ||
                 mime == "application/vnd.google-apps.document" -> DocumentKind.DOCX
-            ext == "xlsx" || mime == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" ||
+            ext in setOf("doc", "dot") || mime == "application/msword" -> DocumentKind.DOC
+            ext == "rtf" || mime == "application/rtf" || mime == "text/rtf" -> DocumentKind.RTF
+            ext == "odt" || mime == "application/vnd.oasis.opendocument.text" -> DocumentKind.ODT
+            ext == "epub" || mime == "application/epub+zip" -> DocumentKind.EPUB
+            ext in setOf("xlsx", "xlsm", "xls", "ods") ||
+                mime == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" ||
+                mime == "application/vnd.ms-excel" ||
+                mime == "application/vnd.oasis.opendocument.spreadsheet" ||
                 mime == "application/vnd.google-apps.spreadsheet" -> DocumentKind.XLSX
-            ext == "pptx" || mime == "application/vnd.openxmlformats-officedocument.presentationml.presentation" ||
+            ext in setOf("pptx", "pptm", "ppt", "odp") ||
+                mime == "application/vnd.openxmlformats-officedocument.presentationml.presentation" ||
+                mime == "application/vnd.ms-powerpoint" ||
+                mime == "application/vnd.oasis.opendocument.presentation" ||
                 mime == "application/vnd.google-apps.presentation" -> DocumentKind.PPTX
             ext in MARKDOWN_EXTENSIONS || mime == "text/markdown" -> DocumentKind.MARKDOWN
-            ext in CSV_EXTENSIONS || mime == "text/csv" -> DocumentKind.CSV
+            ext in CSV_EXTENSIONS || mime == "text/csv" || mime == "text/tab-separated-values" -> DocumentKind.CSV
             ext in CODE_EXTENSIONS || mime == "application/json" || mime == "application/xml" ||
                 mime == "text/xml" || mime == "text/html" -> DocumentKind.CODE
             ext in PLAIN_TEXT_EXTENSIONS || mime.startsWith("text/") -> DocumentKind.TEXT
@@ -161,6 +177,13 @@ object MediaFileClassifier {
             kind == DocumentKind.CODE ||
             kind == DocumentKind.CSV ||
             kind == DocumentKind.DOCX
+    }
+
+    fun isReadableRichTextKind(kind: DocumentKind): Boolean {
+        return kind == DocumentKind.DOC ||
+            kind == DocumentKind.RTF ||
+            kind == DocumentKind.ODT ||
+            kind == DocumentKind.EPUB
     }
 
     fun isGoogleWorkspaceNativeMime(mimeType: String?): Boolean {
@@ -202,18 +225,24 @@ object MediaFileClassifier {
             "heic" -> "image/heic"
             "heif" -> "image/heif"
             "pdf" -> "application/pdf"
-            "docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-            "doc" -> "application/msword"
-            "xlsx" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            "docx", "docm", "dotx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            "doc", "dot" -> "application/msword"
+            "rtf" -> "application/rtf"
+            "odt" -> "application/vnd.oasis.opendocument.text"
+            "ods" -> "application/vnd.oasis.opendocument.spreadsheet"
+            "odp" -> "application/vnd.oasis.opendocument.presentation"
+            "epub" -> "application/epub+zip"
+            "xlsx", "xlsm" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
             "xls" -> "application/vnd.ms-excel"
-            "pptx" -> "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+            "pptx", "pptm" -> "application/vnd.openxmlformats-officedocument.presentationml.presentation"
             "ppt" -> "application/vnd.ms-powerpoint"
             "txt", "log", "ini", "cfg", "conf" -> "text/plain"
             "md", "markdown" -> "text/markdown"
             "csv" -> "text/csv"
+            "tsv" -> "text/tab-separated-values"
             "json" -> "application/json"
             "xml" -> "application/xml"
-            "html", "htm" -> "text/html"
+            "html", "htm", "xhtml" -> "text/html"
             "zip" -> "application/zip"
             "mp3" -> "audio/mpeg"
             "wav" -> "audio/wav"

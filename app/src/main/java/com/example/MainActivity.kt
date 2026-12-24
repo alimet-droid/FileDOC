@@ -32,6 +32,7 @@ import com.example.data.model.BrowserTab
 import com.example.data.model.DriveDocument
 import com.example.data.model.DriveUser
 import com.example.data.model.DriveVideo
+import com.example.data.model.MediaFileClassifier
 import com.example.ui.screens.ArchiveViewerScreen
 import com.example.ui.screens.BrowserScreen
 import com.example.ui.screens.DocumentViewerEditorScreen
@@ -157,8 +158,8 @@ private fun DriveCineApp(
     fun openDocumentExternally(doc: DriveDocument, editedText: String?) {
         scope.launch {
             viewModel.prepareDocumentContentUri(doc, editedText).onSuccess { contentUri ->
-                val resolvedMime = doc.mimeType.ifBlank { "*/*" }.let {
-                    if (it.startsWith("application/vnd.google-apps.")) "*/*" else it
+                val resolvedMime = MediaFileClassifier.guessMimeType(doc.name, doc.mimeType).let {
+                    if (it.startsWith("application/vnd.google-apps.") || it == "application/octet-stream") "*/*" else it
                 }
                 val intent = Intent(Intent.ACTION_VIEW).apply {
                     setDataAndType(contentUri, resolvedMime)
@@ -188,8 +189,8 @@ private fun DriveCineApp(
     fun shareDocumentFile(doc: DriveDocument, editedText: String?) {
         scope.launch {
             viewModel.prepareDocumentContentUri(doc, editedText).onSuccess { contentUri ->
-                val resolvedMime = doc.mimeType.ifBlank { "*/*" }.let {
-                    if (it.startsWith("application/vnd.google-apps.")) "*/*" else it
+                val resolvedMime = MediaFileClassifier.guessMimeType(doc.name, doc.mimeType).let {
+                    if (it.startsWith("application/vnd.google-apps.") || it == "application/octet-stream") "*/*" else it
                 }
                 val shareIntent = Intent(Intent.ACTION_SEND).apply {
                     type = resolvedMime
@@ -406,35 +407,6 @@ private fun DriveCineApp(
                     )
                 }
 
-                activeVault != null -> {
-                    EncryptedVaultScreen(
-                        session = activeVault,
-                        vaultThumbnails = vaultThumbnails,
-                        isGalleryView = vaultGalleryView,
-                        gridColumns = vaultGridColumns,
-                        onToggleGalleryView = { gallery -> viewModel.setVaultGalleryView(gallery) },
-                        onChangeGridColumns = { cols -> viewModel.setVaultGridColumns(cols) },
-                        onRequestEntryThumbnail = { entry -> viewModel.ensureVaultEntryThumbnail(entry) },
-                        onNavigateToSubpath = { subpath -> viewModel.navigateVaultSubpath(subpath) },
-                        onCreateSubfolder = { name -> viewModel.createVaultSubfolder(name) },
-                        onRenameSubfolder = { folderId, newName -> viewModel.renameVaultSubfolder(folderId, newName) },
-                        onDeleteSubfolder = { folderPath -> viewModel.deleteVaultSubfolder(folderPath) },
-                        onMoveEntriesToSubfolder = { ids, targetSub -> viewModel.moveVaultEntriesToSubfolder(ids, targetSub) },
-                        onAddFiles = { viewModel.openPickerToAddFilesToVault() },
-                        onDecryptToOriginal = { entries, removeAfter ->
-                            viewModel.decryptVaultEntriesToOriginal(entries, removeAfter)
-                        },
-                        onDecryptToChosenFolder = { entries, removeAfter ->
-                            viewModel.openPickerToDecryptVaultEntries(entries, removeAfter)
-                        },
-                        onPreviewEntry = { entry -> viewModel.previewVaultEntry(entry) },
-                        onDeleteEntries = { entries -> viewModel.deleteVaultEntries(entries) },
-                        onLockAndClose = { viewModel.lockAndCloseVault() },
-                        onClose = { viewModel.closeVaultSession() },
-                        onConsumeStatus = { viewModel.consumeVaultStatusMessage() }
-                    )
-                }
-
                 activeArchive != null -> {
                     ArchiveViewerScreen(
                         session = activeArchive,
@@ -462,6 +434,35 @@ private fun DriveCineApp(
                         },
                         onClose = { viewModel.closeArchiveViewer() },
                         onConsumeStatus = { viewModel.consumeArchiveStatusMessage() }
+                    )
+                }
+
+                activeVault != null -> {
+                    EncryptedVaultScreen(
+                        session = activeVault,
+                        vaultThumbnails = vaultThumbnails,
+                        isGalleryView = vaultGalleryView,
+                        gridColumns = vaultGridColumns,
+                        onToggleGalleryView = { gallery -> viewModel.setVaultGalleryView(gallery) },
+                        onChangeGridColumns = { cols -> viewModel.setVaultGridColumns(cols) },
+                        onRequestEntryThumbnail = { entry -> viewModel.ensureVaultEntryThumbnail(entry) },
+                        onNavigateToSubpath = { subpath -> viewModel.navigateVaultSubpath(subpath) },
+                        onCreateSubfolder = { name -> viewModel.createVaultSubfolder(name) },
+                        onRenameSubfolder = { folderId, newName -> viewModel.renameVaultSubfolder(folderId, newName) },
+                        onDeleteSubfolder = { folderPath -> viewModel.deleteVaultSubfolder(folderPath) },
+                        onMoveEntriesToSubfolder = { ids, targetSub -> viewModel.moveVaultEntriesToSubfolder(ids, targetSub) },
+                        onAddFiles = { viewModel.openPickerToAddFilesToVault() },
+                        onDecryptToOriginal = { entries, removeAfter ->
+                            viewModel.decryptVaultEntriesToOriginal(entries, removeAfter)
+                        },
+                        onDecryptToChosenFolder = { entries, removeAfter ->
+                            viewModel.openPickerToDecryptVaultEntries(entries, removeAfter)
+                        },
+                        onPreviewEntry = { entry -> viewModel.previewVaultEntry(entry) },
+                        onDeleteEntries = { entries -> viewModel.deleteVaultEntries(entries) },
+                        onLockAndClose = { viewModel.lockAndCloseVault() },
+                        onClose = { viewModel.closeVaultSession() },
+                        onConsumeStatus = { viewModel.consumeVaultStatusMessage() }
                     )
                 }
 

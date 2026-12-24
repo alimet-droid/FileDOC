@@ -441,4 +441,18 @@
     <string name="thumb_start_second_fmt">%d. saniye</string>
     <string name="thumb_start_second_custom_hint">Saniye (ör. 15)</string>
     <string name="thumb_start_second_apply">Uygula</string>
+
+    <!-- Built-in PDF, Office (DOC/DOCX/XLS/PPT/RTF/ODT/EPUB), CSV & Audio Viewers -->
+    <string name="pdf_mode_continuous">Sürekli kaydırma modu</string>
+    <string name="pdf_mode_single_page">Tek sayfa modu</string>
+    <string name="pdf_night_mode_toggle">Gece okuma modu</string>
+    <string name="pdf_zoom_in">Yakınlaştır</string>
+    <string name="pdf_zoom_out">Uzaklaştır</string>
+    <string name="pdf_jump_page_title">Sayfaya Git</string>
+    <string name="pdf_jump_confirm">Git</string>
+    <string name="doc_table_mode">Tablo Görünümü</string>
+    <string name="doc_legacy_word_hint">Dahili Word (.doc) okuyucu ile açıldı. Metni seçip kopyalayabilir veya Farklı Kaydet ile dışa aktarabilirsiniz.</string>
+    <string name="doc_rtf_hint">Dahili Zengin Metin (.rtf) okuyucu ile açıldı.</string>
+    <string name="doc_odt_hint">Dahili OpenDocument (.odt) okuyucu ile açıldı.</string>
+    <string name="doc_epub_hint">Dahili E-Kitap (.epub) okuyucu ile açıldı.</string>
 </resources>

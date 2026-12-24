@@ -1935,17 +1935,74 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
         _documentSession.update { it?.copy(statusMessage = null) }
     }
 
+    private fun resolveTempPreviewFile(path: String): File {
+        val candidate = File(path).canonicalFile
+        val cacheRoot = appContext.cacheDir.canonicalFile
+        val allowedDirs = listOf(
+            File(cacheRoot, "vault_preview").canonicalPath,
+            File(cacheRoot, "archive_preview").canonicalPath,
+            File(cacheRoot, "doc_cache").canonicalPath
+        )
+        val permitted = allowedDirs.any { root ->
+            candidate.path == root || candidate.path.startsWith(root + File.separator)
+        }
+        if (!permitted || !candidate.isFile) {
+            throw IOException("Geçici önizleme dosyasına erişilemedi.")
+        }
+        return candidate
+    }
+
+    private fun resolveDirectLocalDocumentFile(doc: DriveDocument): File? {
+        val targetId = doc.remotePathOrUrl ?: doc.id
+        if (targetId.isBlank()) return null
+        return when (doc.sourceId) {
+            MediaSourceConfig.TEMP_PREVIEW_ID -> runCatching { resolveTempPreviewFile(targetId) }.getOrNull()
+            MediaSourceConfig.LOCAL_DEVICE_ID -> runCatching {
+                val f = localClient.resolveSafeDir(targetId)
+                if (f.isFile) f else null
+            }.getOrNull() ?: runCatching { resolveTempPreviewFile(targetId) }.getOrNull()
+            else -> null
+        }
+    }
+
     private fun loadDocumentSessionBytes(doc: DriveDocument) {
         viewModelScope.launch {
             try {
+                // Fast zero-copy path for local/vault PDF & Audio files (avoids RAM OOM on large PDFs/MP3s)
+                val directLocalFile = withContext(Dispatchers.IO) { resolveDirectLocalDocumentFile(doc) }
+                if (directLocalFile != null && (doc.kind == DocumentKind.PDF || doc.kind == DocumentKind.AUDIO)) {
+                    _documentSession.value = DocumentEditorSessionState(
+                        document = doc,
+                        isLoading = false,
+                        localCacheFilePath = directLocalFile.absolutePath,
+                        rawBytesSize = directLocalFile.length()
+                    )
+                    return@launch
+                }
+
+                // Stream-based copy for large remote/SAF PDF & Audio files directly into doc_cache
                 val bytes = readBytesForDocument(doc)
-                val cacheFile = writeDocumentToCacheFile(doc, bytes)
+                val cacheFile = if (directLocalFile != null) directLocalFile else writeDocumentToCacheFile(doc, bytes)
+
+                val effectiveKind = withContext(Dispatchers.Default) {
+                    OfficeDocumentCodec.sniffDocumentKind(bytes, doc.kind)
+                }
+                val resolvedDoc = if (effectiveKind != doc.kind) doc.copy(kind = effectiveKind) else doc
+
                 val nextState = withContext(Dispatchers.Default) {
-                    when (doc.kind) {
+                    when (effectiveKind) {
+                        DocumentKind.PDF, DocumentKind.AUDIO -> {
+                            DocumentEditorSessionState(
+                                document = resolvedDoc,
+                                isLoading = false,
+                                localCacheFilePath = cacheFile.absolutePath,
+                                rawBytesSize = bytes.size.toLong()
+                            )
+                        }
                         DocumentKind.DOCX -> {
                             val text = OfficeDocumentCodec.extractDocxText(bytes)
                             DocumentEditorSessionState(
-                                document = doc,
+                                document = resolvedDoc,
                                 isLoading = false,
                                 initialText = text,
                                 localCacheFilePath = cacheFile.absolutePath,
@@ -1953,10 +2010,50 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
                                 rawBytesSize = bytes.size.toLong()
                             )
                         }
+                        DocumentKind.DOC -> {
+                            val text = OfficeDocumentCodec.extractDocText(bytes)
+                            DocumentEditorSessionState(
+                                document = resolvedDoc,
+                                isLoading = false,
+                                initialText = text,
+                                localCacheFilePath = cacheFile.absolutePath,
+                                rawBytesSize = bytes.size.toLong()
+                            )
+                        }
+                        DocumentKind.RTF -> {
+                            val text = OfficeDocumentCodec.extractRtfText(bytes)
+                            DocumentEditorSessionState(
+                                document = resolvedDoc,
+                                isLoading = false,
+                                initialText = text,
+                                localCacheFilePath = cacheFile.absolutePath,
+                                rawBytesSize = bytes.size.toLong()
+                            )
+                        }
+                        DocumentKind.ODT -> {
+                            val text = OfficeDocumentCodec.extractOdtText(bytes)
+                            DocumentEditorSessionState(
+                                document = resolvedDoc,
+                                isLoading = false,
+                                initialText = text,
+                                localCacheFilePath = cacheFile.absolutePath,
+                                rawBytesSize = bytes.size.toLong()
+                            )
+                        }
+                        DocumentKind.EPUB -> {
+                            val text = OfficeDocumentCodec.extractEpubText(bytes)
+                            DocumentEditorSessionState(
+                                document = resolvedDoc,
+                                isLoading = false,
+                                initialText = text,
+                                localCacheFilePath = cacheFile.absolutePath,
+                                rawBytesSize = bytes.size.toLong()
+                            )
+                        }
                         DocumentKind.XLSX -> {
                             val sheets = OfficeDocumentCodec.parseXlsxSheets(bytes)
                             DocumentEditorSessionState(
-                                document = doc,
+                                document = resolvedDoc,
                                 isLoading = false,
                                 localCacheFilePath = cacheFile.absolutePath,
                                 spreadsheetSheets = sheets,
@@ -1966,7 +2063,7 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
                         DocumentKind.PPTX -> {
                             val slides = OfficeDocumentCodec.parsePptxSlides(bytes)
                             DocumentEditorSessionState(
-                                document = doc,
+                                document = resolvedDoc,
                                 isLoading = false,
                                 localCacheFilePath = cacheFile.absolutePath,
                                 presentationSlides = slides,
@@ -1974,9 +2071,9 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
                             )
                         }
                         DocumentKind.TEXT, DocumentKind.MARKDOWN, DocumentKind.CODE, DocumentKind.CSV -> {
-                            val text = String(bytes, Charsets.UTF_8)
+                            val text = OfficeDocumentCodec.decodeTextSmart(bytes)
                             DocumentEditorSessionState(
-                                document = doc,
+                                document = resolvedDoc,
                                 isLoading = false,
                                 initialText = text,
                                 localCacheFilePath = cacheFile.absolutePath,
@@ -1985,7 +2082,7 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
                         }
                         else -> {
                             DocumentEditorSessionState(
-                                document = doc,
+                                document = resolvedDoc,
                                 isLoading = false,
                                 localCacheFilePath = cacheFile.absolutePath,
                                 rawBytesSize = bytes.size.toLong()
@@ -2145,10 +2242,16 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     private suspend fun readBytesForDocument(doc: DriveDocument): ByteArray {
-        val source = findAllExternalSources().firstOrNull { it.id == doc.sourceId }
         val targetId = doc.remotePathOrUrl ?: doc.id
+        if (doc.sourceId == MediaSourceConfig.TEMP_PREVIEW_ID) {
+            return withContext(Dispatchers.IO) { resolveTempPreviewFile(targetId).readBytes() }
+        }
+        val source = findAllExternalSources().firstOrNull { it.id == doc.sourceId }
         return when (source?.type) {
-            MediaSourceType.LOCAL_DEVICE_STORAGE -> localClient.readBytes(targetId)
+            MediaSourceType.LOCAL_DEVICE_STORAGE -> {
+                runCatching { localClient.readBytes(targetId) }
+                    .getOrElse { withContext(Dispatchers.IO) { resolveTempPreviewFile(targetId).readBytes() } }
+            }
             MediaSourceType.WEBDAV, MediaSourceType.HTTP_SERVER -> webDavClient.downloadDocumentBytes(source, targetId)
             MediaSourceType.SMB_NAS -> smbNasClient.readDocumentBytes(source, targetId)
             MediaSourceType.INTERNAL_STORAGE, MediaSourceType.USB_STORAGE -> usbClient.readDocumentBytes(targetId)
@@ -3966,9 +4069,10 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
         val isVid = MediaFileClassifier.isVideo(entry.originalName, entry.mimeType)
         val ext = MediaFileClassifier.extensionOf(entry.originalName).lowercase()
         val isPdf = ext == "pdf" || entry.mimeType.equals("application/pdf", ignoreCase = true)
-        val isPlainText = ext in setOf("txt", "md", "markdown", "json", "csv", "xml", "log", "ini", "yaml", "yml", "kt", "java", "py", "js", "ts", "html", "css") ||
+        val isOfficeText = ext in setOf("docx", "docm", "doc", "rtf", "odt", "epub")
+        val isPlainText = ext in setOf("txt", "md", "markdown", "json", "csv", "tsv", "xml", "log", "ini", "yaml", "yml", "kt", "java", "py", "js", "ts", "html", "htm", "css") ||
             entry.mimeType.startsWith("text/", ignoreCase = true)
-        if (!isImg && !isVid && !isPdf && !isPlainText) return
+        if (!isImg && !isVid && !isPdf && !isPlainText && !isOfficeText) return
 
         val existing = _vaultThumbnails.value[entry.entryId]
         if (existing != null &&
@@ -4062,13 +4166,32 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
                                 }
                             }
                         }
+                        isOfficeText -> {
+                            val snippet = runCatching {
+                                if (tempFile.length() > 16L * 1024 * 1024) return@runCatching ""
+                                val rawBytes = tempFile.readBytes()
+                                val extracted = when (ext) {
+                                    "docx", "docm" -> OfficeDocumentCodec.extractDocxText(rawBytes)
+                                    "doc" -> OfficeDocumentCodec.extractDocText(rawBytes)
+                                    "rtf" -> OfficeDocumentCodec.extractRtfText(rawBytes)
+                                    "odt" -> OfficeDocumentCodec.extractOdtText(rawBytes)
+                                    "epub" -> OfficeDocumentCodec.extractEpubText(rawBytes)
+                                    else -> ""
+                                }
+                                extracted.trim().take(280)
+                            }.getOrDefault("")
+                            if (snippet.isNotBlank()) {
+                                _vaultThumbnails.update {
+                                    it + (entry.entryId to VaultThumbInfo(textSnippet = snippet))
+                                }
+                            }
+                        }
                         isPlainText -> {
                             val snippet = runCatching {
-                                tempFile.bufferedReader(Charsets.UTF_8).use { reader ->
-                                    val buf = CharArray(320)
-                                    val read = reader.read(buf)
-                                    if (read > 0) String(buf, 0, read).trim() else ""
-                                }
+                                val headLen = minOf(tempFile.length(), 1024L).toInt().coerceAtLeast(0)
+                                val headBytes = ByteArray(headLen)
+                                tempFile.inputStream().use { it.read(headBytes) }
+                                OfficeDocumentCodec.decodeTextSmart(headBytes).trim().take(280)
                             }.getOrDefault("")
                             if (snippet.isNotBlank()) {
                                 _vaultThumbnails.update {
@@ -4352,7 +4475,7 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
                         val archiveItem = FileManagerItem(
                             key = "vault_arc_${entry.entryId}",
                             kind = ManagedItemKind.DOCUMENT,
-                            sourceId = MediaSourceConfig.LOCAL_DEVICE_ID,
+                            sourceId = MediaSourceConfig.TEMP_PREVIEW_ID,
                             sourceType = MediaSourceType.LOCAL_DEVICE_STORAGE,
                             nativeId = tempFile.absolutePath,
                             name = entry.originalName,
@@ -4392,8 +4515,12 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             try {
                 val (localFile, isDirect) = withContext(Dispatchers.IO) {
-                    if (item.sourceType == MediaSourceType.LOCAL_DEVICE_STORAGE) {
-                        localClient.resolveSafeDir(item.nativeId) to true
+                    if (item.sourceId == MediaSourceConfig.TEMP_PREVIEW_ID) {
+                        resolveTempPreviewFile(item.nativeId) to false
+                    } else if (item.sourceType == MediaSourceType.LOCAL_DEVICE_STORAGE) {
+                        val resolved = runCatching { localClient.resolveSafeDir(item.nativeId) }
+                            .getOrElse { resolveTempPreviewFile(item.nativeId) }
+                        resolved to (resolved.canonicalPath.startsWith(appContext.cacheDir.canonicalPath).not())
                     } else {
                         val stageDir = File(appContext.cacheDir, "archive_stage").apply { mkdirs() }
                         val safeName = item.name.replace(Regex("[/\\\\:*?\"<>|]"), "_")
@@ -5227,15 +5354,20 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
                 _imageSession.value = ImageViewerSessionState(images = listOf(image), currentIndex = 0)
             }
             else -> {
+                val resolvedMime = if (mimeType.isBlank() || mimeType.equals("application/octet-stream", ignoreCase = true)) {
+                    MediaFileClassifier.guessMimeType(displayName, "application/octet-stream")
+                } else {
+                    mimeType
+                }
                 val doc = DriveDocument(
                     id = tempFile.absolutePath,
                     name = displayName,
-                    mimeType = mimeType,
+                    mimeType = resolvedMime,
                     sizeBytes = tempFile.length(),
                     modifiedTime = null,
                     fileExtension = MediaFileClassifier.extensionOf(displayName).ifBlank { null },
-                    kind = MediaFileClassifier.classifyDocumentKind(displayName, mimeType),
-                    sourceId = MediaSourceConfig.LOCAL_DEVICE_ID,
+                    kind = MediaFileClassifier.classifyDocumentKind(displayName, resolvedMime),
+                    sourceId = MediaSourceConfig.TEMP_PREVIEW_ID,
                     remotePathOrUrl = tempFile.absolutePath,
                     isReadOnlySource = true
                 )

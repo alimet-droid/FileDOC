@@ -1,17 +1,12 @@
 package com.example.ui.screens
 
-import android.graphics.Bitmap
-import android.graphics.pdf.PdfRenderer
 import android.net.Uri
-import android.os.ParcelFileDescriptor
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -39,8 +34,6 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
-import androidx.compose.material.icons.rounded.ChevronLeft
-import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Description
@@ -51,6 +44,7 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -77,10 +71,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -89,13 +81,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
@@ -105,10 +91,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.data.documents.OfficeDocumentCodec
 import com.example.data.documents.PresentationSlide
 import com.example.data.documents.SpreadsheetSheet
 import com.example.data.model.DocumentKind
 import com.example.data.model.DriveDocument
+import com.example.data.model.MediaFileClassifier
 import com.example.ui.theme.CinemaAmber
 import com.example.ui.theme.CinemaAmberContainer
 import com.example.ui.theme.CloudCyan
@@ -118,10 +106,7 @@ import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.ObsidianSurfaceElevated
 import com.example.ui.theme.ReelCoral
 import com.example.ui.util.FormatUtils
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import java.io.File
 
 data class DocumentEditorSessionState(
     val document: DriveDocument,
@@ -165,7 +150,13 @@ fun DocumentViewerEditorScreen(
     var isMonospace by remember(session.document.id) {
         mutableStateOf(doc.kind == DocumentKind.CODE || doc.kind == DocumentKind.CSV)
     }
+    val isHtmlFile = remember(doc.name, doc.mimeType) {
+        MediaFileClassifier.extensionOf(doc.name) in setOf("html", "htm", "xhtml") ||
+            doc.mimeType.equals("text/html", ignoreCase = true)
+    }
     var isMarkdownPreview by remember(session.document.id) { mutableStateOf(false) }
+    var isCsvTableView by remember(session.document.id) { mutableStateOf(doc.kind == DocumentKind.CSV) }
+    var isHtmlReaderView by remember(session.document.id) { mutableStateOf(isHtmlFile) }
     var showSearchBar by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var showOverflowMenu by remember { mutableStateOf(false) }
@@ -444,6 +435,29 @@ fun DocumentViewerEditorScreen(
                     )
                 }
 
+                doc.kind == DocumentKind.AUDIO -> {
+                    AudioDocumentPlayer(
+                        doc = doc,
+                        filePath = session.localCacheFilePath,
+                        onOpenExternally = { onOpenExternally(doc, null) },
+                        onExport = { exportLauncher.launch(doc.name) }
+                    )
+                }
+
+                MediaFileClassifier.isReadableRichTextKind(doc.kind) -> {
+                    val hint = when (doc.kind) {
+                        DocumentKind.DOC -> stringResource(R.string.doc_legacy_word_hint)
+                        DocumentKind.RTF -> stringResource(R.string.doc_rtf_hint)
+                        DocumentKind.ODT -> stringResource(R.string.doc_odt_hint)
+                        DocumentKind.EPUB -> stringResource(R.string.doc_epub_hint)
+                        else -> null
+                    }
+                    RichDocumentReaderView(
+                        text = session.initialText,
+                        bannerHint = hint
+                    )
+                }
+
                 doc.kind == DocumentKind.XLSX -> {
                     SpreadsheetDocumentViewer(
                         sheets = session.spreadsheetSheets,
@@ -515,6 +529,34 @@ fun DocumentViewerEditorScreen(
                                                 if (isMarkdownPreview) R.string.doc_edit_mode else R.string.doc_preview_mode
                                             ),
                                             tint = if (isMarkdownPreview) CinemaAmber else MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
+                                if (doc.kind == DocumentKind.CSV) {
+                                    IconButton(
+                                        onClick = { isCsvTableView = !isCsvTableView },
+                                        modifier = Modifier.testTag("doc_csv_table_toggle")
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isCsvTableView) Icons.Rounded.Edit else Icons.Rounded.TableChart,
+                                            contentDescription = stringResource(
+                                                if (isCsvTableView) R.string.doc_edit_mode else R.string.doc_table_mode
+                                            ),
+                                            tint = if (isCsvTableView) CinemaAmber else MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
+                                if (isHtmlFile) {
+                                    IconButton(
+                                        onClick = { isHtmlReaderView = !isHtmlReaderView },
+                                        modifier = Modifier.testTag("doc_html_reader_toggle")
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isHtmlReaderView) Icons.Rounded.Code else Icons.Rounded.Visibility,
+                                            contentDescription = stringResource(
+                                                if (isHtmlReaderView) R.string.doc_edit_mode else R.string.doc_preview_mode
+                                            ),
+                                            tint = if (isHtmlReaderView) CinemaAmber else MaterialTheme.colorScheme.onSurface
                                         )
                                     }
                                 }
@@ -602,6 +644,26 @@ fun DocumentViewerEditorScreen(
                     if (isMarkdownPreview && doc.kind == DocumentKind.MARKDOWN) {
                         MarkdownSimplePreview(
                             markdown = editorText,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .weight(1f)
+                        )
+                    } else if (isCsvTableView && doc.kind == DocumentKind.CSV) {
+                        val csvSheet = remember(editorText, doc.name) {
+                            OfficeDocumentCodec.parseDelimitedTable(editorText, doc.name)
+                        }
+                        Box(modifier = Modifier.fillMaxSize().weight(1f)) {
+                            SpreadsheetDocumentViewer(
+                                sheets = listOf(csvSheet),
+                                onOpenExternally = { onOpenExternally(doc, editorText) }
+                            )
+                        }
+                    } else if (isHtmlReaderView && isHtmlFile) {
+                        val readableHtml = remember(editorText) {
+                            OfficeDocumentCodec.extractHtmlReadableText(editorText)
+                        }
+                        RichDocumentReaderView(
+                            text = readableHtml,
                             modifier = Modifier
                                 .fillMaxSize()
                                 .weight(1f)
@@ -695,155 +757,6 @@ fun DocumentViewerEditorScreen(
                 }
             }
         )
-    }
-}
-
-@Composable
-private fun PdfDocumentViewer(
-    filePath: String?,
-    onOpenExternally: () -> Unit,
-    onExport: () -> Unit
-) {
-    var pageCount by remember(filePath) { mutableIntStateOf(0) }
-    var currentPage by remember(filePath) { mutableIntStateOf(0) }
-    var renderedBitmap by remember(filePath) { mutableStateOf<Bitmap?>(null) }
-    var pdfError by remember(filePath) { mutableStateOf<String?>(null) }
-    var zoomScale by remember(filePath, currentPage) { mutableFloatStateOf(1f) }
-
-    val rendererHolder = remember(filePath) {
-        runCatching {
-            val file = filePath?.let { File(it) }
-            if (file != null && file.exists()) {
-                val pfd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
-                val renderer = PdfRenderer(pfd)
-                pfd to renderer
-            } else null
-        }.getOrElse { err ->
-            pdfError = err.localizedMessage ?: "PDF dosyası açılamadı."
-            null
-        }
-    }
-
-    DisposableEffect(rendererHolder) {
-        pageCount = rendererHolder?.second?.pageCount ?: 0
-        onDispose {
-            runCatching { rendererHolder?.second?.close() }
-            runCatching { rendererHolder?.first?.close() }
-        }
-    }
-
-    LaunchedEffect(rendererHolder, currentPage) {
-        val renderer = rendererHolder?.second ?: return@LaunchedEffect
-        if (currentPage !in 0 until renderer.pageCount) return@LaunchedEffect
-        val bmp = withContext(Dispatchers.IO) {
-            runCatching {
-                renderer.openPage(currentPage).use { page ->
-                    val targetWidth = 1440
-                    val scale = targetWidth.toFloat() / page.width.coerceAtLeast(1)
-                    val targetHeight = (page.height * scale).toInt().coerceIn(200, 3200)
-                    val bitmap = Bitmap.createBitmap(targetWidth, targetHeight, Bitmap.Config.ARGB_8888)
-                    bitmap.eraseColor(android.graphics.Color.WHITE)
-                    page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                    bitmap
-                }
-            }.getOrNull()
-        }
-        renderedBitmap = bmp
-    }
-
-    Column(modifier = Modifier.fillMaxSize()) {
-        if (pdfError != null || pageCount == 0) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(24.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Text(
-                        text = pdfError ?: "PDF sayfası bulunamadı.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Button(onClick = onOpenExternally) {
-                        Text(stringResource(R.string.action_open_external))
-                    }
-                }
-            }
-            return
-        }
-
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .background(Color(0xFF1A1D24))
-                .pointerInput(currentPage) {
-                    detectTransformGestures { _, _, zoom, _ ->
-                        zoomScale = (zoomScale * zoom).coerceIn(1f, 3.5f)
-                    }
-                },
-            contentAlignment = Alignment.Center
-        ) {
-            val bmp = renderedBitmap
-            if (bmp != null) {
-                Image(
-                    bitmap = bmp.asImageBitmap(),
-                    contentDescription = stringResource(R.string.doc_pdf_page_fmt, currentPage + 1, pageCount),
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(12.dp)
-                        .graphicsLayer {
-                            scaleX = zoomScale
-                            scaleY = zoomScale
-                        }
-                )
-            } else {
-                CircularProgressIndicator(color = CinemaAmber)
-            }
-        }
-
-        Surface(
-            color = ObsidianSurface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                IconButton(
-                    onClick = { if (currentPage > 0) currentPage-- },
-                    enabled = currentPage > 0,
-                    modifier = Modifier.testTag("pdf_prev_page")
-                ) {
-                    Icon(Icons.Rounded.ChevronLeft, contentDescription = "Önceki sayfa")
-                }
-                Text(
-                    text = stringResource(R.string.doc_pdf_page_fmt, currentPage + 1, pageCount),
-                    style = MaterialTheme.typography.titleSmall,
-                    color = CinemaAmber
-                )
-                Row {
-                    IconButton(
-                        onClick = { if (currentPage < pageCount - 1) currentPage++ },
-                        enabled = currentPage < pageCount - 1,
-                        modifier = Modifier.testTag("pdf_next_page")
-                    ) {
-                        Icon(Icons.Rounded.ChevronRight, contentDescription = "Sonraki sayfa")
-                    }
-                    IconButton(onClick = onExport) {
-                        Icon(Icons.Rounded.Download, contentDescription = stringResource(R.string.action_save_as))
-                    }
-                }
-            }
-        }
     }
 }
 

@@ -204,6 +204,10 @@ data class DriveDocument(
             return when (kind) {
                 DocumentKind.PDF -> "PDF"
                 DocumentKind.DOCX -> "DOCX"
+                DocumentKind.DOC -> "DOC"
+                DocumentKind.RTF -> "RTF"
+                DocumentKind.ODT -> "ODT"
+                DocumentKind.EPUB -> "EPUB"
                 DocumentKind.XLSX -> "XLSX"
                 DocumentKind.PPTX -> "PPTX"
                 DocumentKind.MARKDOWN -> "MD"

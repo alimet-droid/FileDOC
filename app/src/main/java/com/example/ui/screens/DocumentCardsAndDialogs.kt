@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AudioFile
+import androidx.compose.material.icons.rounded.Book
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentCut
@@ -84,7 +85,9 @@ import com.example.ui.util.FormatUtils
 
 fun documentAccentColor(kind: DocumentKind): Color = when (kind) {
     DocumentKind.PDF -> Color(0xFFEF5350)
-    DocumentKind.DOCX -> Color(0xFF42A5F5)
+    DocumentKind.DOCX, DocumentKind.DOC -> Color(0xFF42A5F5)
+    DocumentKind.RTF, DocumentKind.ODT -> Color(0xFF5C6BC0)
+    DocumentKind.EPUB -> Color(0xFFFFB74D)
     DocumentKind.XLSX -> Color(0xFF66BB6A)
     DocumentKind.PPTX -> Color(0xFFFF7043)
     DocumentKind.MARKDOWN -> CloudCyan
@@ -98,7 +101,8 @@ fun documentAccentColor(kind: DocumentKind): Color = when (kind) {
 
 fun documentIcon(kind: DocumentKind): ImageVector = when (kind) {
     DocumentKind.PDF -> Icons.Rounded.PictureAsPdf
-    DocumentKind.DOCX -> Icons.Rounded.Description
+    DocumentKind.DOCX, DocumentKind.DOC, DocumentKind.RTF, DocumentKind.ODT -> Icons.Rounded.Description
+    DocumentKind.EPUB -> Icons.Rounded.Book
     DocumentKind.XLSX -> Icons.Rounded.TableChart
     DocumentKind.PPTX -> Icons.Rounded.Slideshow
     DocumentKind.CODE -> Icons.Rounded.Code
