@@ -482,4 +482,22 @@
     <string name="vault_pw_min_length_error">Password must be at least 4 characters.</string>
     <string name="vault_pw_mismatch_error">Passwords do not match.</string>
     <string name="fm_link_device_folder_desc">Link Downloads, Documents, DCIM, or SD Card</string>
+
+    <!-- Player Rotation & Natural Video Filters -->
+    <string name="player_rotate_screen">Rotate screen</string>
+    <string name="player_rotate_short">Rotate</string>
+    <string name="player_orientation_landscape">Landscape</string>
+    <string name="player_orientation_portrait">Portrait</string>
+    <string name="player_filter_warmth">Color Warmth</string>
+    <string name="player_filter_preset_original">Original</string>
+    <string name="player_filter_preset_hd">Natural HD</string>
+    <string name="player_filter_preset_vivid">Natural Vivid</string>
+    <string name="player_filter_preset_cinema">Cinema</string>
+    <string name="player_filter_preset_night">Night Comfort</string>
+    <string name="player_filter_preset_contrast">Balanced Contrast</string>
+    <string name="player_filter_preset_mono">Monochrome</string>
+    <string name="player_filter_pill_default">Natural Filter</string>
+    <string name="player_filter_pill_active_fmt">Filter: %s</string>
+    <string name="player_volume_muted_short">Muted</string>
+    <string name="player_volume_short_fmt">Vol %d%%</string>
 </resources>

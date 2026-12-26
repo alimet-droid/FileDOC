@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.Bitmap
@@ -31,14 +32,18 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -61,6 +66,7 @@ import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Replay10
+import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
@@ -200,7 +206,8 @@ fun VideoPlayerScreen(
     onPlayerVolumeChange: (Float) -> Unit = {}
 ) {
     val context = LocalContext.current
-    val activity = context as? Activity
+    val appContext = remember(context) { context.applicationContext }
+    val activity = remember(context) { context.findPlayerActivity() }
     val lifecycleOwner = LocalLifecycleOwner.current
     val configuration = LocalConfiguration.current
     val currentVideo = session.currentVideo
@@ -208,6 +215,7 @@ fun VideoPlayerScreen(
     var isFullscreen by remember {
         mutableStateOf(configuration.orientation == Configuration.ORIENTATION_LANDSCAPE)
     }
+    var userPinnedPortraitFullscreen by remember { mutableStateOf(false) }
     var controlsVisible by remember { mutableStateOf(true) }
     var isScreenLocked by remember { mutableStateOf(false) }
     var isPlaying by remember { mutableStateOf(true) }
@@ -270,6 +278,7 @@ fun VideoPlayerScreen(
 
     // Keep view references for TextureView filtering + SubtitleView cues
     val textureViewHolder = remember { arrayOfNulls<TextureView>(1) }
+    val boundPlayerHolder = remember { arrayOfNulls<ExoPlayer>(1) }
     val subtitleViewHolder = remember { arrayOfNulls<SubtitleView>(1) }
     val aspectLayoutHolder = remember { arrayOfNulls<AspectRatioFrameLayout>(1) }
 
@@ -344,12 +353,12 @@ fun VideoPlayerScreen(
         }
     }
 
-    // Build ExoPlayer with DefaultDataSource wrapping authenticated OkHttpDataSource
-    // so HTTPS Drive video/subtitles AND local content:// subtitle files both work seamlessly!
-    val exoPlayer = remember(context, okHttpClient) {
+    // Build ExoPlayer keyed on applicationContext so screen rotation or locale/config
+    // changes NEVER recreate or release ExoPlayer (prevents video freeze on rotation).
+    val exoPlayer = remember(appContext, okHttpClient) {
         val httpFactory = OkHttpDataSource.Factory(okHttpClient)
-        val combinedFactory = DefaultDataSource.Factory(context, httpFactory)
-        ExoPlayer.Builder(context)
+        val combinedFactory = DefaultDataSource.Factory(appContext, httpFactory)
+        ExoPlayer.Builder(appContext)
             .setMediaSourceFactory(DefaultMediaSourceFactory(combinedFactory))
             .build()
             .apply {
@@ -416,16 +425,60 @@ fun VideoPlayerScreen(
 
     fun applyFullscreenMode(enableFullscreen: Boolean) {
         isFullscreen = enableFullscreen
+        if (!enableFullscreen) {
+            userPinnedPortraitFullscreen = false
+        }
         activity?.let { act ->
             val controller = WindowCompat.getInsetsController(act.window, act.window.decorView)
             if (enableFullscreen) {
                 controller.systemBarsBehavior =
                     WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
                 controller.hide(WindowInsetsCompat.Type.systemBars())
-                act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                if (videoAspectRatio >= 0.95f) {
+                    act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                } else {
+                    userPinnedPortraitFullscreen = true
+                    act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                }
             } else {
                 controller.show(WindowInsetsCompat.Type.systemBars())
                 act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            }
+        }
+    }
+
+    fun toggleScreenOrientation() {
+        val isCurrentlyLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val act = activity ?: return
+        if (isCurrentlyLandscape) {
+            userPinnedPortraitFullscreen = isFullscreen
+            act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+            gestureHudIcon = Icons.Rounded.ScreenRotation
+            gestureHudLabel = context.getString(R.string.player_orientation_portrait)
+        } else {
+            userPinnedPortraitFullscreen = false
+            isFullscreen = true
+            act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            gestureHudIcon = Icons.Rounded.ScreenRotation
+            gestureHudLabel = context.getString(R.string.player_orientation_landscape)
+        }
+    }
+
+    val anyOverlaySheetOpen = showFiltersSheet || showSubtitlesSheet || showShareSheet || showSpeedMenu || showVolumeControl
+
+    // Keep system bars cleanly synced with fullscreen state, orientation, and sheet dismissal
+    LaunchedEffect(isFullscreen, configuration.orientation, anyOverlaySheetOpen, activity) {
+        if (configuration.orientation == Configuration.ORIENTATION_LANDSCAPE && !isFullscreen) {
+            isFullscreen = true
+        }
+        activity?.let { act ->
+            val controller = WindowCompat.getInsetsController(act.window, act.window.decorView)
+            if (isFullscreen && !anyOverlaySheetOpen) {
+                controller.systemBarsBehavior =
+                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                controller.hide(WindowInsetsCompat.Type.systemBars())
+            } else if (!isFullscreen) {
+                controller.show(WindowInsetsCompat.Type.systemBars())
             }
         }
     }
@@ -564,7 +617,6 @@ fun VideoPlayerScreen(
         }
     }
 
-    val anyOverlaySheetOpen = showFiltersSheet || showSubtitlesSheet || showShareSheet || showSpeedMenu || showVolumeControl
     LaunchedEffect(controlsVisible, isPlaying, isActivelyScrubbing, anyOverlaySheetOpen) {
         if (controlsVisible && isPlaying && !isActivelyScrubbing && !anyOverlaySheetOpen && playerErrorMessage == null) {
             delay(3_500L)
@@ -773,6 +825,7 @@ fun VideoPlayerScreen(
                     }
                     aspectFrame.addView(textureView)
                     exoPlayer.setVideoTextureView(textureView)
+                    boundPlayerHolder[0] = exoPlayer
                     VideoFilterEngine.applyToView(textureView, filterConfig)
 
                     val subView = SubtitleView(ctx).apply {
@@ -797,11 +850,21 @@ fun VideoPlayerScreen(
                         frame.setAspectRatio(videoAspectRatio)
                     }
                     textureViewHolder[0]?.let { tv ->
+                        if (boundPlayerHolder[0] !== exoPlayer) {
+                            exoPlayer.setVideoTextureView(tv)
+                            boundPlayerHolder[0] = exoPlayer
+                        }
                         VideoFilterEngine.applyToView(tv, filterConfig)
                     }
                     subtitleViewHolder[0]?.let { sv ->
                         applySubtitleAppearance(sv, subtitleSize, subtitleStyle)
                     }
+                },
+                onRelease = {
+                    textureViewHolder[0]?.let { tv ->
+                        exoPlayer.clearVideoTextureView(tv)
+                    }
+                    boundPlayerHolder[0] = null
                 },
                 modifier = Modifier
                     .fillMaxSize()
@@ -937,6 +1000,11 @@ fun VideoPlayerScreen(
                 exit = fadeOut(),
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
+                    .then(
+                        if (isFullscreen) {
+                            Modifier.windowInsetsPadding(WindowInsets.navigationBars)
+                        } else Modifier
+                    )
                     .padding(bottom = 24.dp)
             ) {
                 Surface(
@@ -986,13 +1054,24 @@ fun VideoPlayerScreen(
                             )
                         )
                 ) {
-                    // Top HUD bar
+                    // Top HUD bar — always respects status bar & display cutout in fullscreen
                     if (controlsVisible && !isSwipeScrubbing) {
+                        val topHudInsets = WindowInsets.statusBars
+                            .union(WindowInsets.displayCutout)
+                            .only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
                         Row(
                             modifier = Modifier
                                 .align(Alignment.TopCenter)
                                 .fillMaxWidth()
-                                .padding(horizontal = 4.dp, vertical = 4.dp),
+                                .then(
+                                    if (isFullscreen) {
+                                        Modifier
+                                            .windowInsetsPadding(topHudInsets)
+                                            .padding(start = 10.dp, end = 10.dp, top = 14.dp, bottom = 6.dp)
+                                    } else {
+                                        Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
+                                    }
+                                ),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             IconButton(
@@ -1242,12 +1321,23 @@ fun VideoPlayerScreen(
                         }
                     }
 
-                    // Bottom Scrubber Bar + Quick Utility Controls (Lock, Aspect Ratio, External Player)
+                    // Bottom Scrubber Bar + Quick Utility Controls (Volume, Rotate, Lock, Aspect Ratio, External Player)
+                    val bottomHudInsets = WindowInsets.navigationBars
+                        .union(WindowInsets.displayCutout)
+                        .only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
                     Column(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 4.dp)
+                            .then(
+                                if (isFullscreen) {
+                                    Modifier
+                                        .windowInsetsPadding(bottomHudInsets)
+                                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                                } else {
+                                    Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                                }
+                            )
                     ) {
                         val sliderMax = durationMs.coerceAtLeast(1L).toFloat()
                         val displayPos = if (isActivelyScrubbing) activeScrubPositionMs else currentPositionMs
@@ -1330,6 +1420,17 @@ fun VideoPlayerScreen(
                                             imageVector = volIcon,
                                             contentDescription = stringResource(R.string.player_volume_action),
                                             tint = if (showVolumeControl || volPct < 100) CinemaAmber else Color.White.copy(alpha = 0.88f),
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { toggleScreenOrientation() },
+                                        modifier = Modifier.testTag("player_rotate_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.ScreenRotation,
+                                            contentDescription = stringResource(R.string.player_rotate_screen),
+                                            tint = Color.White.copy(alpha = 0.92f),
                                             modifier = Modifier.size(20.dp)
                                         )
                                     }
@@ -1575,7 +1676,18 @@ fun VideoPlayerScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             ProActionPill(
-                                label = if (portraitVolPct <= 0) "Sessiz" else "Ses $portraitVolPct%",
+                                label = stringResource(R.string.player_rotate_short),
+                                icon = Icons.Rounded.ScreenRotation,
+                                active = false,
+                                onClick = { toggleScreenOrientation() },
+                                testTag = "portrait_rotate_pill"
+                            )
+                            ProActionPill(
+                                label = if (portraitVolPct <= 0) {
+                                    stringResource(R.string.player_volume_muted_short)
+                                } else {
+                                    stringResource(R.string.player_volume_short_fmt, portraitVolPct)
+                                },
                                 icon = when {
                                     portraitVolPct <= 0 -> Icons.Rounded.VolumeOff
                                     portraitVolPct < 50 -> Icons.Rounded.VolumeDown
@@ -1589,7 +1701,9 @@ fun VideoPlayerScreen(
                                 testTag = "portrait_volume_pill"
                             )
                             ProActionPill(
-                                label = filterConfig.activeBadge?.let { "Filtre: $it" } ?: "HD Filtre",
+                                label = filterConfig.activeBadge?.let {
+                                    stringResource(R.string.player_filter_pill_active_fmt, it)
+                                } ?: stringResource(R.string.player_filter_pill_default),
                                 icon = Icons.Rounded.Tune,
                                 active = !filterConfig.isIdentity,
                                 onClick = { showFiltersSheet = true },
@@ -1941,4 +2055,10 @@ private fun inferSubtitleMimeType(fileName: String): String {
         "ttml", "xml", "dfxp" -> "application/ttml+xml"
         else -> "application/x-subrip"
     }
+}
+
+private tailrec fun Context?.findPlayerActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findPlayerActivity()
+    else -> null
 }

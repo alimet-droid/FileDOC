@@ -482,4 +482,22 @@
     <string name="vault_pw_min_length_error">Şifre en az 4 karakter olmalıdır.</string>
     <string name="vault_pw_mismatch_error">Şifreler eşleşmiyor.</string>
     <string name="fm_link_device_folder_desc">Download, Documents, DCIM veya SD Kart bağla</string>
+
+    <!-- Player Rotation & Natural Video Filters -->
+    <string name="player_rotate_screen">Ekranı döndür</string>
+    <string name="player_rotate_short">Döndür</string>
+    <string name="player_orientation_landscape">Yatay Ekran</string>
+    <string name="player_orientation_portrait">Dikey Ekran</string>
+    <string name="player_filter_warmth">Renk Sıcaklığı</string>
+    <string name="player_filter_preset_original">Orijinal</string>
+    <string name="player_filter_preset_hd">Doğal HD</string>
+    <string name="player_filter_preset_vivid">Doğal Canlı</string>
+    <string name="player_filter_preset_cinema">Sinema</string>
+    <string name="player_filter_preset_night">Gece Konforu</string>
+    <string name="player_filter_preset_contrast">Dengeli Kontrast</string>
+    <string name="player_filter_preset_mono">Siyah-Beyaz</string>
+    <string name="player_filter_pill_default">Doğal Filtre</string>
+    <string name="player_filter_pill_active_fmt">Filtre: %s</string>
+    <string name="player_volume_muted_short">Sessiz</string>
+    <string name="player_volume_short_fmt">Ses %d%%</string>
 </resources>

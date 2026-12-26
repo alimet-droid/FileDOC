@@ -482,4 +482,22 @@
     <string name="vault_pw_min_length_error">Le mot de passe doit contenir au moins 4 caractères.</string>
     <string name="vault_pw_mismatch_error">Les mots de passe ne correspondent pas.</string>
     <string name="fm_link_device_folder_desc">Lier Download, Documents, DCIM ou carte SD</string>
+
+    <!-- Player Rotation & Natural Video Filters -->
+    <string name="player_rotate_screen">Pivoter l\'écran</string>
+    <string name="player_rotate_short">Pivoter</string>
+    <string name="player_orientation_landscape">Paysage</string>
+    <string name="player_orientation_portrait">Portrait</string>
+    <string name="player_filter_warmth">Température</string>
+    <string name="player_filter_preset_original">Original</string>
+    <string name="player_filter_preset_hd">HD naturel</string>
+    <string name="player_filter_preset_vivid">Vif naturel</string>
+    <string name="player_filter_preset_cinema">Cinéma</string>
+    <string name="player_filter_preset_night">Confort nuit</string>
+    <string name="player_filter_preset_contrast">Contraste équilibré</string>
+    <string name="player_filter_preset_mono">Noir et blanc</string>
+    <string name="player_filter_pill_default">Filtre naturel</string>
+    <string name="player_filter_pill_active_fmt">Filtre : %s</string>
+    <string name="player_volume_muted_short">Muet</string>
+    <string name="player_volume_short_fmt">Vol %d%%</string>
 </resources>

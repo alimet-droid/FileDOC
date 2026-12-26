@@ -482,4 +482,22 @@
     <string name="vault_pw_min_length_error">Пароль должен содержать минимум 4 символа.</string>
     <string name="vault_pw_mismatch_error">Пароли не совпадают.</string>
     <string name="fm_link_device_folder_desc">Подключить Download, Documents, DCIM или SD-карту</string>
+
+    <!-- Player Rotation & Natural Video Filters -->
+    <string name="player_rotate_screen">Повернуть экран</string>
+    <string name="player_rotate_short">Поворот</string>
+    <string name="player_orientation_landscape">Альбомная</string>
+    <string name="player_orientation_portrait">Портретная</string>
+    <string name="player_filter_warmth">Теплота</string>
+    <string name="player_filter_preset_original">Оригинал</string>
+    <string name="player_filter_preset_hd">Естественный HD</string>
+    <string name="player_filter_preset_vivid">Естеств. яркий</string>
+    <string name="player_filter_preset_cinema">Кино</string>
+    <string name="player_filter_preset_night">Ночной комфорт</string>
+    <string name="player_filter_preset_contrast">Сбаланс. контраст</string>
+    <string name="player_filter_preset_mono">Чёрно-белый</string>
+    <string name="player_filter_pill_default">Фильтр</string>
+    <string name="player_filter_pill_active_fmt">Фильтр: %s</string>
+    <string name="player_volume_muted_short">Без звука</string>
+    <string name="player_volume_short_fmt">Звук %d%%</string>
 </resources>

@@ -203,7 +203,7 @@ fun VideoFiltersSheetContent(
                     onClick = { onUpdateConfig(VideoFilterConfig.fromPreset(preset)) },
                     label = {
                         Text(
-                            text = preset.titleTr,
+                            text = stringResource(preset.titleRes),
                             style = MaterialTheme.typography.labelMedium
                         )
                     },
@@ -226,41 +226,50 @@ fun VideoFiltersSheetContent(
 
         HorizontalDivider(color = ObsidianOutline)
 
-        // Fine-tune sliders
+        // Subtle, natural fine-tune sliders
         FilterTuningSlider(
             label = stringResource(R.string.player_filter_sharpness),
-            valueText = "%${(config.sharpness * 100).roundToInt()}",
+            valueText = "${(config.sharpness * 100).roundToInt()}%",
             value = config.sharpness,
             valueRange = 0f..1f,
             onValueChange = {
-                onUpdateConfig(config.copy(sharpness = it))
+                onUpdateConfig(config.copy(preset = VideoFilterPreset.ORIGINAL, sharpness = it))
             }
         )
         FilterTuningSlider(
             label = stringResource(R.string.player_filter_brightness),
             valueText = "${if (config.brightness >= 0f) "+" else ""}${(config.brightness * 100).roundToInt()}%",
             value = config.brightness,
-            valueRange = -0.30f..0.30f,
+            valueRange = VideoFilterConfig.MIN_BRIGHTNESS..VideoFilterConfig.MAX_BRIGHTNESS,
             onValueChange = {
-                onUpdateConfig(config.copy(brightness = it))
+                onUpdateConfig(config.copy(preset = VideoFilterPreset.ORIGINAL, brightness = it))
             }
         )
         FilterTuningSlider(
             label = stringResource(R.string.player_filter_contrast),
-            valueText = "%${(config.contrast * 100).roundToInt()}",
+            valueText = "${(config.contrast * 100).roundToInt()}%",
             value = config.contrast,
-            valueRange = 0.70f..1.45f,
+            valueRange = VideoFilterConfig.MIN_CONTRAST..VideoFilterConfig.MAX_CONTRAST,
             onValueChange = {
-                onUpdateConfig(config.copy(contrast = it))
+                onUpdateConfig(config.copy(preset = VideoFilterPreset.ORIGINAL, contrast = it))
             }
         )
         FilterTuningSlider(
             label = stringResource(R.string.player_filter_saturation),
-            valueText = "%${(config.saturation * 100).roundToInt()}",
+            valueText = "${(config.saturation * 100).roundToInt()}%",
             value = config.saturation,
-            valueRange = 0f..1.70f,
+            valueRange = VideoFilterConfig.MIN_SATURATION..VideoFilterConfig.MAX_SATURATION,
             onValueChange = {
-                onUpdateConfig(config.copy(saturation = it, monochrome = 0f))
+                onUpdateConfig(config.copy(preset = VideoFilterPreset.ORIGINAL, saturation = it, monochrome = 0f))
+            }
+        )
+        FilterTuningSlider(
+            label = stringResource(R.string.player_filter_warmth),
+            valueText = "${if (config.warmth >= 0f) "+" else ""}${(config.warmth * 100).roundToInt()}%",
+            value = config.warmth,
+            valueRange = VideoFilterConfig.MIN_WARMTH..VideoFilterConfig.MAX_WARMTH,
+            onValueChange = {
+                onUpdateConfig(config.copy(preset = VideoFilterPreset.ORIGINAL, warmth = it))
             }
         )
     }
