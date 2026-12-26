@@ -110,7 +110,9 @@ import com.example.R
 import com.example.data.model.MediaFileClassifier
 import com.example.data.sources.UnlockedVaultSession
 import com.example.data.sources.VaultEntryRecord
+import androidx.compose.material.icons.rounded.Fullscreen
 import com.example.data.sources.VaultFolderRecord
+import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.CinemaAmber
 import com.example.ui.theme.CinemaAmberContainer
 import com.example.ui.theme.CloudCyan
@@ -147,10 +149,14 @@ fun EncryptedVaultScreen(
     onDeleteEntries: (List<VaultEntryRecord>) -> Unit,
     onLockAndClose: () -> Unit,
     onClose: () -> Unit,
-    onConsumeStatus: () -> Unit
+    onConsumeStatus: () -> Unit,
+    autoFullscreenFolders: Boolean = true
 ) {
     val dimens = LocalDriveCineDimens.current
+    val appStrings = LocalAppStrings.current
     val snackbarHostState = remember { SnackbarHostState() }
+    var isVaultFullscreen by rememberSaveable { mutableStateOf(false) }
+    var manuallyExitedVaultKey by remember { mutableStateOf<String?>(null) }
     var selectedIds by remember(session.location.folderPathOrUri, session.currentSubpath) {
         mutableStateOf(emptySet<String>())
     }
@@ -235,6 +241,28 @@ fun EncryptedVaultScreen(
         }
     }
 
+    val vaultDirKey = remember(session.location.folderPathOrUri, currentSubpath) {
+        "${session.location.folderPathOrUri}|$currentSubpath"
+    }
+
+    LaunchedEffect(vaultDirKey) {
+        if (manuallyExitedVaultKey != null && manuallyExitedVaultKey != vaultDirKey) {
+            manuallyExitedVaultKey = null
+        }
+    }
+
+    LaunchedEffect(vaultDirKey, autoFullscreenFolders, imageCount, videoCount, currentSubpath) {
+        if (autoFullscreenFolders &&
+            manuallyExitedVaultKey != vaultDirKey &&
+            (currentSubpath.isNotBlank() || imageCount > 0 || videoCount > 0)
+        ) {
+            isVaultFullscreen = true
+        }
+    }
+
+    val effectiveVaultFullscreen = isVaultFullscreen && !isSelecting
+    ImmersiveSystemBarsEffect(fullscreen = effectiveVaultFullscreen)
+
     BackHandler {
         when {
             isSelecting -> selectedIds = emptySet()
@@ -246,10 +274,12 @@ fun EncryptedVaultScreen(
         }
     }
 
+    Box(modifier = Modifier.fillMaxSize()) {
     Scaffold(
         containerColor = ObsidianBase,
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
+            if (!effectiveVaultFullscreen) {
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = ObsidianSurface,
@@ -353,6 +383,21 @@ fun EncryptedVaultScreen(
                             )
                         }
                     }
+                    if (!isSelecting) {
+                        IconButton(
+                            onClick = {
+                                manuallyExitedVaultKey = null
+                                isVaultFullscreen = true
+                            },
+                            modifier = Modifier.testTag("vault_enter_fullscreen_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Fullscreen,
+                                contentDescription = appStrings.actionFullscreen,
+                                tint = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
                     TextButton(
                         onClick = onLockAndClose,
                         modifier = Modifier.testTag("vault_lock_button")
@@ -372,9 +417,10 @@ fun EncryptedVaultScreen(
                     }
                 }
             )
+            }
         },
         floatingActionButton = {
-            if (!isSelecting && !session.isLoading) {
+            if (!isSelecting && !session.isLoading && !effectiveVaultFullscreen) {
                 ExtendedFloatingActionButton(
                     onClick = onAddFiles,
                     containerColor = CinemaAmber,
@@ -475,7 +521,7 @@ fun EncryptedVaultScreen(
             }
 
             // Subfolder breadcrumb strip (shown whenever navigated into a subfolder or when subfolders exist)
-            if (currentSubpath.isNotBlank() || session.folders.isNotEmpty()) {
+            if (!effectiveVaultFullscreen && (currentSubpath.isNotBlank() || session.folders.isNotEmpty())) {
                 VaultSubpathBreadcrumbs(
                     vaultName = session.manifest.name,
                     currentSubpath = currentSubpath,
@@ -484,7 +530,7 @@ fun EncryptedVaultScreen(
             }
 
             // Filter & Gallery column controls bar
-            if (currentEntries.isNotEmpty() || currentFolders.isNotEmpty()) {
+            if (!effectiveVaultFullscreen && (currentEntries.isNotEmpty() || currentFolders.isNotEmpty())) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -548,7 +594,7 @@ fun EncryptedVaultScreen(
                         }
                     }
                 }
-            } else if (currentSubpath.isBlank()) {
+            } else if (!effectiveVaultFullscreen && currentSubpath.isBlank()) {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = CinemaAmberContainer.copy(alpha = 0.25f),
@@ -632,8 +678,8 @@ fun EncryptedVaultScreen(
                     contentPadding = PaddingValues(
                         start = dimens.screenHorizontalPadding,
                         end = dimens.screenHorizontalPadding,
-                        top = 4.dp,
-                        bottom = 92.dp
+                        top = if (effectiveVaultFullscreen) 68.dp else 4.dp,
+                        bottom = if (effectiveVaultFullscreen) 24.dp else 92.dp
                     ),
                     horizontalArrangement = Arrangement.spacedBy(if (dimens.isCompactPhone) 6.dp else 8.dp),
                     verticalArrangement = Arrangement.spacedBy(if (dimens.isCompactPhone) 6.dp else 8.dp),
@@ -693,8 +739,8 @@ fun EncryptedVaultScreen(
                     contentPadding = PaddingValues(
                         start = dimens.screenHorizontalPadding,
                         end = dimens.screenHorizontalPadding,
-                        top = 4.dp,
-                        bottom = 92.dp
+                        top = if (effectiveVaultFullscreen) 68.dp else 4.dp,
+                        bottom = if (effectiveVaultFullscreen) 24.dp else 92.dp
                     ),
                     verticalArrangement = Arrangement.spacedBy(if (dimens.isCompactPhone) 6.dp else 8.dp),
                     modifier = Modifier
@@ -750,6 +796,34 @@ fun EncryptedVaultScreen(
                 }
             }
         }
+    }
+
+    if (effectiveVaultFullscreen) {
+        val vaultFsTitle = if (currentSubpath.isNotBlank()) {
+            currentSubpath.substringAfterLast('/')
+        } else {
+            session.manifest.name
+        }
+        FloatingFullscreenTopBar(
+            title = vaultFsTitle,
+            showBackButton = true,
+            onBack = {
+                if (currentSubpath.isNotBlank()) {
+                    val parent = currentSubpath.substringBeforeLast('/', missingDelimiterValue = "")
+                    onNavigateToSubpath(parent)
+                } else {
+                    onClose()
+                }
+            },
+            onExitFullscreen = {
+                manuallyExitedVaultKey = vaultDirKey
+                isVaultFullscreen = false
+            },
+            exitTestTag = "vault_exit_fullscreen_button",
+            onLockVault = onLockAndClose,
+            modifier = Modifier.align(Alignment.TopCenter)
+        )
+    }
     }
 
     // Decrypt destination chooser modal (Ana / Orijinal Alan vs İstenen Yol)

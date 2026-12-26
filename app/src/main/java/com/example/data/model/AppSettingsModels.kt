@@ -95,7 +95,8 @@ data class AppAppearanceSettings(
     val confirmBeforeDelete: Boolean = true,
     val showFileDetails: Boolean = true,
     val autoResumePlayback: Boolean = true,
-    val keepScreenOn: Boolean = false
+    val keepScreenOn: Boolean = false,
+    val autoFullscreenFolders: Boolean = true
 ) {
     val clampedFontScale: Float
         get() = fontScale.coerceIn(MIN_FONT_SCALE, MAX_FONT_SCALE)

@@ -412,6 +412,7 @@ private fun DriveCineApp(
                         onSetUseExternalPlayer = { enabled -> viewModel.setUseExternalPlayer(enabled) },
                         onSetAutoResumePlayback = { enabled -> viewModel.setAutoResumePlayback(enabled) },
                         onSetKeepScreenOn = { enabled -> viewModel.setKeepScreenOn(enabled) },
+                        onSetAutoFullscreenFolders = { enabled -> viewModel.setAutoFullscreenFolders(enabled) },
                         onSetVideoThumbnailSeconds = { sec -> viewModel.setVideoThumbnailSeconds(sec) },
                         onClearCache = { viewModel.clearThumbnailCache() },
                         onResetAllSettings = { viewModel.resetAppSettings() },
@@ -528,7 +529,8 @@ private fun DriveCineApp(
                         onDeleteEntries = { entries -> viewModel.deleteVaultEntries(entries) },
                         onLockAndClose = { viewModel.lockAndCloseVault() },
                         onClose = { viewModel.closeVaultSession() },
-                        onConsumeStatus = { viewModel.consumeVaultStatusMessage() }
+                        onConsumeStatus = { viewModel.consumeVaultStatusMessage() },
+                        autoFullscreenFolders = appSettings.autoFullscreenFolders
                     )
                 }
 
@@ -699,6 +701,7 @@ private fun DriveCineApp(
                         onRefreshVaults = { viewModel.refreshDiscoveredVaults() },
                         confirmBeforeDelete = appSettings.confirmBeforeDelete,
                         showFileDetails = appSettings.showFileDetails,
+                        autoFullscreenFolders = appSettings.autoFullscreenFolders,
                         onOpenSettings = { viewModel.openSettings() }
                     )
                 }

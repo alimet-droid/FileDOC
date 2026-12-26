@@ -1506,6 +1506,12 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun setAutoFullscreenFolders(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsStore.setAutoFullscreenFolders(enabled)
+        }
+    }
+
     fun setShowHiddenFiles(showHidden: Boolean) {
         viewModelScope.launch {
             prefsStore.setShowHiddenFiles(showHidden)
@@ -3642,16 +3648,22 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun closeVaultSession() {
-        clearVaultPreviewArtifacts()
-        _vaultSession.value = null
+        lockAndCloseVault(autoLocked = true)
     }
 
-    fun lockAndCloseVault() {
+    fun lockAndCloseVault(autoLocked: Boolean = false) {
         val current = _vaultSession.value
         if (current != null) {
             vaultEngine.lockVault(current.location.folderPathOrUri)
-            showMessage("'${current.location.name}' kilitlendi")
+            showMessage(
+                if (autoLocked) {
+                    "'${current.location.name}' otomatik kilitlendi"
+                } else {
+                    "'${current.location.name}' kilitlendi"
+                }
+            )
         }
+        vaultEngine.lockAllVaults()
         clearVaultPreviewArtifacts()
         _vaultSession.value = null
     }

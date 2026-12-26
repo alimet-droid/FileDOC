@@ -66,6 +66,7 @@ class PlaybackPrefsStore(
     private val keyShowFileDetails = booleanPreferencesKey("app_show_file_details")
     private val keyAutoResumePlayback = booleanPreferencesKey("app_auto_resume_playback")
     private val keyKeepScreenOn = booleanPreferencesKey("app_keep_screen_on")
+    private val keyAutoFullscreenFolders = booleanPreferencesKey("app_auto_fullscreen_folders")
 
     val appSettingsFlow: Flow<AppAppearanceSettings> = context.driveCineDataStore.data.map { prefs ->
         AppAppearanceSettings(
@@ -77,7 +78,8 @@ class PlaybackPrefsStore(
             confirmBeforeDelete = prefs[keyConfirmBeforeDelete] ?: true,
             showFileDetails = prefs[keyShowFileDetails] ?: true,
             autoResumePlayback = prefs[keyAutoResumePlayback] ?: true,
-            keepScreenOn = prefs[keyKeepScreenOn] ?: false
+            keepScreenOn = prefs[keyKeepScreenOn] ?: false,
+            autoFullscreenFolders = prefs[keyAutoFullscreenFolders] ?: true
         )
     }
 
@@ -289,6 +291,12 @@ class PlaybackPrefsStore(
         }
     }
 
+    suspend fun setAutoFullscreenFolders(enabled: Boolean) {
+        context.driveCineDataStore.edit { prefs ->
+            prefs[keyAutoFullscreenFolders] = enabled
+        }
+    }
+
     suspend fun resetAppSettings() {
         context.driveCineDataStore.edit { prefs ->
             prefs[keyAppTheme] = AppThemePreset.MIDNIGHT_AMBER.name
@@ -299,6 +307,7 @@ class PlaybackPrefsStore(
             prefs[keyShowFileDetails] = true
             prefs[keyAutoResumePlayback] = true
             prefs[keyKeepScreenOn] = false
+            prefs[keyAutoFullscreenFolders] = true
             prefs[keyIsGridView] = true
             prefs[keyGridColumns] = DEFAULT_GRID_COLUMNS
             prefs[keyShowHiddenFiles] = false

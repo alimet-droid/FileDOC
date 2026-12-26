@@ -61,6 +61,7 @@ import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Refresh
@@ -119,6 +120,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -315,6 +317,7 @@ fun BrowserScreen(
     onRefreshVaults: () -> Unit = {},
     confirmBeforeDelete: Boolean = true,
     showFileDetails: Boolean = true,
+    autoFullscreenFolders: Boolean = true,
     onOpenSettings: () -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -335,7 +338,56 @@ fun BrowserScreen(
     var detailsDoc by remember { mutableStateOf<DriveDocument?>(null) }
     var renamingItem by remember { mutableStateOf<FileManagerItem?>(null) }
     var deletingSingleItem by remember { mutableStateOf<FileManagerItem?>(null) }
+    var isBrowserFullscreen by rememberSaveable { mutableStateOf(false) }
+    var manuallyExitedLocationKey by remember { mutableStateOf<String?>(null) }
     val isSourceReadOnly = !browserState.canModifyItemsInCurrentView
+
+    val currentDirKey = remember(
+        browserState.activeTab,
+        browserState.activeSourceId,
+        browserState.breadcrumbs
+    ) {
+        "${browserState.activeTab.name}|${browserState.activeSourceId}|${browserState.breadcrumbs.lastOrNull()?.id.orEmpty()}"
+    }
+
+    LaunchedEffect(currentDirKey) {
+        if (manuallyExitedLocationKey != null && manuallyExitedLocationKey != currentDirKey) {
+            manuallyExitedLocationKey = null
+        }
+    }
+
+    LaunchedEffect(
+        currentDirKey,
+        autoFullscreenFolders,
+        browserState.activeTab,
+        browserState.breadcrumbs.size,
+        browserState.videos.size,
+        browserState.images.size,
+        browserState.isLoading
+    ) {
+        val isHomeRoot = browserState.activeTab == BrowserTab.SOURCES ||
+            (browserState.activeTab == BrowserTab.FOLDERS &&
+                browserState.breadcrumbs.size <= 1 &&
+                browserState.activeSourceId == MediaSourceConfig.LOCAL_DEVICE_ID)
+        if (isHomeRoot) {
+            isBrowserFullscreen = false
+        } else if (autoFullscreenFolders && manuallyExitedLocationKey != currentDirKey) {
+            val shouldAutoFullscreen = browserState.activeTab == BrowserTab.ALL_VIDEOS ||
+                browserState.activeTab == BrowserTab.ALL_IMAGES ||
+                browserState.breadcrumbs.size > 1 ||
+                (!browserState.isLoading && (browserState.videos.isNotEmpty() || browserState.images.isNotEmpty()))
+            if (shouldAutoFullscreen) {
+                isBrowserFullscreen = true
+            }
+        }
+    }
+
+    val effectiveFullscreen = isBrowserFullscreen &&
+        browserState.activeTab != BrowserTab.SOURCES &&
+        !isSelectionMode &&
+        !browserState.isSearchActive
+
+    ImmersiveSystemBarsEffect(fullscreen = effectiveFullscreen)
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -380,12 +432,17 @@ fun BrowserScreen(
         val gridSpacing = if (dimens.isCompactPhone) 6.dp else if (isCompactCards) 8.dp else 12.dp
         val horizontalGridPadding = if (dimens.isCompactPhone) 10.dp else if (isCompactCards) 12.dp else 16.dp
 
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(ObsidianBase)
+        ) {
         Row(
             modifier = Modifier
                 .fillMaxSize()
                 .background(ObsidianBase)
         ) {
-            if (useNavigationRail) {
+            if (useNavigationRail && !effectiveFullscreen) {
                 DriveNavigationRail(
                     activeTab = browserState.activeTab,
                     onSelectTab = onSelectTab
@@ -396,7 +453,7 @@ fun BrowserScreen(
                 containerColor = ObsidianBase,
                 snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
                 floatingActionButton = {
-                    if (browserState.canCreateInCurrentFolder && !isSelectionMode) {
+                    if (browserState.canCreateInCurrentFolder && !isSelectionMode && !effectiveFullscreen) {
                         if (dimens.isCompactPhone) {
                             SmallFloatingActionButton(
                                 onClick = { showCreateNewSheet = true },
@@ -428,7 +485,9 @@ fun BrowserScreen(
                     }
                 },
                 topBar = {
-                    if (isSelectionMode && browserState.activeTab != BrowserTab.SOURCES) {
+                    if (effectiveFullscreen) {
+                        // Hidden in fullscreen; floating overlay provides Back & Exit Fullscreen
+                    } else if (isSelectionMode && browserState.activeTab != BrowserTab.SOURCES) {
                         val totalBytes = remember(selectedItems) {
                             selectedItems.sumOf { it.sizeBytes.coerceAtLeast(0L) }
                         }
@@ -697,6 +756,22 @@ fun BrowserScreen(
                                 }
                             }
 
+                            if (browserState.activeTab != BrowserTab.SOURCES && !browserState.isSearchActive) {
+                                IconButton(
+                                    onClick = {
+                                        manuallyExitedLocationKey = null
+                                        isBrowserFullscreen = true
+                                    },
+                                    modifier = Modifier.testTag("enter_fullscreen_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Fullscreen,
+                                        contentDescription = appStrings.actionFullscreen,
+                                        tint = MaterialTheme.colorScheme.onBackground
+                                    )
+                                }
+                            }
+
                             IconButton(
                                 onClick = onOpenSettings,
                                 modifier = Modifier.testTag("settings_button")
@@ -712,7 +787,9 @@ fun BrowserScreen(
                     }
                 },
                 bottomBar = {
-                    if (isSelectionMode && browserState.activeTab != BrowserTab.SOURCES) {
+                    if (effectiveFullscreen) {
+                        // Hidden in fullscreen
+                    } else if (isSelectionMode && browserState.activeTab != BrowserTab.SOURCES) {
                         SelectionBottomActionBar(
                             selectedItems = selectedItems,
                             canWriteHere = browserState.canCreateInCurrentFolder,
@@ -787,7 +864,7 @@ fun BrowserScreen(
                             onCreateEncryptedFolder = onCreateEncryptedFolder
                         )
                     } else {
-                        if (browserState.activeTab == BrowserTab.FOLDERS) {
+                        if (browserState.activeTab == BrowserTab.FOLDERS && !effectiveFullscreen) {
                             MultiTabBar(
                                 tabs = tabs,
                                 activeTabId = activeTabId,
@@ -886,7 +963,8 @@ fun BrowserScreen(
                         }
 
                         AnimatedVisibility(
-                            visible = !browserState.isSearchActive &&
+                            visible = !effectiveFullscreen &&
+                                !browserState.isSearchActive &&
                                 browserState.activeTab != BrowserTab.ALL_VIDEOS &&
                                 browserState.activeTab != BrowserTab.ALL_IMAGES &&
                                 browserState.breadcrumbs.size > 1
@@ -906,7 +984,8 @@ fun BrowserScreen(
                             browserState.videos.isNotEmpty() ||
                             browserState.images.isNotEmpty()
 
-                        val showFilterStrip = !browserState.isLoading &&
+                        val showFilterStrip = !effectiveFullscreen &&
+                            !browserState.isLoading &&
                             browserState.errorMessage == null &&
                             browserState.activeTab != BrowserTab.ALL_VIDEOS &&
                             browserState.activeTab != BrowserTab.ALL_IMAGES &&
@@ -914,10 +993,11 @@ fun BrowserScreen(
                                 browserState.videos.isNotEmpty() ||
                                 browserState.images.isNotEmpty())
 
-                        val showThumbBatchBar = batchThumbProgress.isRunning ||
-                            (!browserState.isLoading &&
-                                browserState.errorMessage == null &&
-                                hasVisualMediaOrFolders)
+                        val showThumbBatchBar = !effectiveFullscreen &&
+                            (batchThumbProgress.isRunning ||
+                                (!browserState.isLoading &&
+                                    browserState.errorMessage == null &&
+                                    hasVisualMediaOrFolders))
 
                         AnimatedVisibility(visible = showFilterStrip || showThumbBatchBar) {
                             Row(
@@ -1097,8 +1177,8 @@ fun BrowserScreen(
                                     contentPadding = PaddingValues(
                                         start = horizontalGridPadding,
                                         end = horizontalGridPadding,
-                                        top = 8.dp,
-                                        bottom = if (browserState.canCreateInCurrentFolder) 88.dp else 28.dp
+                                        top = if (effectiveFullscreen) 68.dp else 8.dp,
+                                        bottom = if (effectiveFullscreen) 24.dp else if (browserState.canCreateInCurrentFolder) 88.dp else 28.dp
                                     ),
                                     horizontalArrangement = Arrangement.spacedBy(gridSpacing),
                                     verticalArrangement = Arrangement.spacedBy(gridSpacing),
@@ -1446,6 +1526,37 @@ fun BrowserScreen(
                     }
                 }
             }
+        }
+
+        if (effectiveFullscreen) {
+            val fsTitle = when (browserState.activeTab) {
+                BrowserTab.ALL_VIDEOS -> appStrings.navVideos
+                BrowserTab.ALL_IMAGES -> appStrings.navImages
+                else -> browserState.breadcrumbs.lastOrNull()?.name ?: appStrings.navFolders
+            }
+            val canGoBackInFs = browserState.breadcrumbs.size > 1 ||
+                browserState.activeTab == BrowserTab.ALL_VIDEOS ||
+                browserState.activeTab == BrowserTab.ALL_IMAGES
+            FloatingFullscreenTopBar(
+                title = fsTitle,
+                showBackButton = canGoBackInFs,
+                onBack = {
+                    if (browserState.activeTab == BrowserTab.ALL_VIDEOS ||
+                        browserState.activeTab == BrowserTab.ALL_IMAGES
+                    ) {
+                        onSelectTab(BrowserTab.FOLDERS)
+                    } else {
+                        onNavigateUp()
+                    }
+                },
+                onExitFullscreen = {
+                    manuallyExitedLocationKey = currentDirKey
+                    isBrowserFullscreen = false
+                },
+                exitTestTag = "exit_fullscreen_button",
+                modifier = Modifier.align(Alignment.TopCenter)
+            )
+        }
         }
     }
 

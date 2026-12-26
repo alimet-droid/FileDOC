@@ -108,6 +108,7 @@ fun SettingsScreen(
     onSetUseExternalPlayer: (Boolean) -> Unit,
     onSetAutoResumePlayback: (Boolean) -> Unit,
     onSetKeepScreenOn: (Boolean) -> Unit,
+    onSetAutoFullscreenFolders: (Boolean) -> Unit = {},
     onSetVideoThumbnailSeconds: (Int) -> Unit,
     onClearCache: () -> Unit,
     onResetAllSettings: () -> Unit,
@@ -390,6 +391,14 @@ fun SettingsScreen(
                             checked = settings.showFileDetails,
                             testTag = "settings_file_details_switch",
                             onCheckedChange = onSetShowFileDetails
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        SettingsSwitchRow(
+                            title = strings.settingAutoFullscreenTitle,
+                            subtitle = strings.settingAutoFullscreenDesc,
+                            checked = settings.autoFullscreenFolders,
+                            testTag = "settings_auto_fullscreen_switch",
+                            onCheckedChange = onSetAutoFullscreenFolders
                         )
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         SettingsSwitchRow(

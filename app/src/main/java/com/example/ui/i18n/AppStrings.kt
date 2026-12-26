@@ -109,7 +109,12 @@ data class AppStrings(
     val msgSettingsReset: String,
     val msgCacheCleared: String,
     val msgThemeApplied: String,
-    val msgLanguageApplied: String
+    val msgLanguageApplied: String,
+    // Fullscreen controls
+    val actionFullscreen: String,
+    val actionExitFullscreen: String,
+    val settingAutoFullscreenTitle: String,
+    val settingAutoFullscreenDesc: String
 ) {
     fun themeName(preset: AppThemePreset): String = when (preset) {
         AppThemePreset.MIDNIGHT_AMBER -> themeMidnightAmber
@@ -210,7 +215,11 @@ val TurkishStrings = AppStrings(
     msgSettingsReset = "Tüm ayarlar varsayılanlara sıfırlandı.",
     msgCacheCleared = "Önbellek temizlendi.",
     msgThemeApplied = "Tema güncellendi.",
-    msgLanguageApplied = "Dil paketi güncellendi."
+    msgLanguageApplied = "Dil paketi güncellendi.",
+    actionFullscreen = "Tam Ekran",
+    actionExitFullscreen = "Tam Ekrandan Çık",
+    settingAutoFullscreenTitle = "Klasörlerde Otomatik Tam Ekran",
+    settingAutoFullscreenDesc = "Klasör, video ve resim klasörlerine girince tam ekran görünümünü aç"
 )
 
 val EnglishStrings = AppStrings(
@@ -302,7 +311,11 @@ val EnglishStrings = AppStrings(
     msgSettingsReset = "All settings reset to defaults.",
     msgCacheCleared = "Cache cleared.",
     msgThemeApplied = "Theme updated.",
-    msgLanguageApplied = "Language updated."
+    msgLanguageApplied = "Language updated.",
+    actionFullscreen = "Fullscreen",
+    actionExitFullscreen = "Exit Fullscreen",
+    settingAutoFullscreenTitle = "Auto-Fullscreen in Folders",
+    settingAutoFullscreenDesc = "Enter fullscreen automatically when opening folders, videos, or images"
 )
 
 val GermanStrings = AppStrings(
@@ -394,7 +407,11 @@ val GermanStrings = AppStrings(
     msgSettingsReset = "Einstellungen zurückgesetzt.",
     msgCacheCleared = "Cache geleert.",
     msgThemeApplied = "Design aktualisiert.",
-    msgLanguageApplied = "Sprache aktualisiert."
+    msgLanguageApplied = "Sprache aktualisiert.",
+    actionFullscreen = "Vollbild",
+    actionExitFullscreen = "Vollbild beenden",
+    settingAutoFullscreenTitle = "Auto-Vollbild in Ordnern",
+    settingAutoFullscreenDesc = "Beim Öffnen von Ordnern, Videos und Bildern automatisch Vollbild aktivieren"
 )
 
 val FrenchStrings = AppStrings(
@@ -486,7 +503,11 @@ val FrenchStrings = AppStrings(
     msgSettingsReset = "Paramètres réinitialisés.",
     msgCacheCleared = "Cache vidé.",
     msgThemeApplied = "Thème mis à jour.",
-    msgLanguageApplied = "Langue mise à jour."
+    msgLanguageApplied = "Langue mise à jour.",
+    actionFullscreen = "Plein écran",
+    actionExitFullscreen = "Quitter plein écran",
+    settingAutoFullscreenTitle = "Plein écran auto dans les dossiers",
+    settingAutoFullscreenDesc = "Activer le plein écran à l'ouverture des dossiers, vidéos et images"
 )
 
 val SpanishStrings = AppStrings(
@@ -578,7 +599,11 @@ val SpanishStrings = AppStrings(
     msgSettingsReset = "Ajustes restablecidos.",
     msgCacheCleared = "Caché limpiada.",
     msgThemeApplied = "Tema actualizado.",
-    msgLanguageApplied = "Idioma actualizado."
+    msgLanguageApplied = "Idioma actualizado.",
+    actionFullscreen = "Pantalla completa",
+    actionExitFullscreen = "Salir pantalla completa",
+    settingAutoFullscreenTitle = "Pantalla completa automática",
+    settingAutoFullscreenDesc = "Activar pantalla completa al abrir carpetas, videos o imágenes"
 )
 
 val RussianStrings = AppStrings(
@@ -670,7 +695,11 @@ val RussianStrings = AppStrings(
     msgSettingsReset = "Настройки сброшены.",
     msgCacheCleared = "Кэш очищен.",
     msgThemeApplied = "Тема обновлена.",
-    msgLanguageApplied = "Язык обновлён."
+    msgLanguageApplied = "Язык обновлён.",
+    actionFullscreen = "На весь экран",
+    actionExitFullscreen = "Выйти из полного экрана",
+    settingAutoFullscreenTitle = "Авто-полноэкранный режим",
+    settingAutoFullscreenDesc = "Автоматически открывать папки, видео и фото на весь экран"
 )
 
 fun stringsForLanguage(
