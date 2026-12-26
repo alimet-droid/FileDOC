@@ -1,5 +1,9 @@
 package com.example.ui.theme
 
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.res.Configuration
+import android.content.res.Resources
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -14,12 +18,17 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.data.model.AppLanguage
 import com.example.data.model.AppThemePreset
 import com.example.ui.i18n.LocalAppStrings
+import com.example.ui.i18n.localeForAppLanguage
 import com.example.ui.i18n.stringsForLanguage
+import java.util.Locale
 
 private val MidnightAmberColorScheme = darkColorScheme(
     primary = MidnightPrimary,
@@ -292,6 +301,18 @@ val LocalDriveCineDimens = staticCompositionLocalOf { TabletDriveCineDimens }
 val LocalAppThemePreset = staticCompositionLocalOf { AppThemePreset.MIDNIGHT_AMBER }
 val LocalAppFontScale = staticCompositionLocalOf { 1.0f }
 
+/**
+ * Preserves the host [android.app.Activity] baseContext chain (needed for BiometricPrompt,
+ * WindowInsetsControllerCompat, and ActivityResult launchers) while serving localized [Resources]
+ * for any `context.getString(...)` call inside Compose.
+ */
+private class LocalizedActivityContextWrapper(
+    base: Context,
+    private val localizedResources: Resources
+) : ContextWrapper(base) {
+    override fun getResources(): Resources = localizedResources
+}
+
 @Composable
 fun DriveCineTheme(
     themePreset: AppThemePreset = AppThemePreset.MIDNIGHT_AMBER,
@@ -300,8 +321,31 @@ fun DriveCineTheme(
     language: AppLanguage = AppLanguage.TR,
     content: @Composable () -> Unit
 ) {
+    val baseContext = LocalContext.current
+    val baseConfiguration = LocalConfiguration.current
+    val systemLocale = remember {
+        runCatching {
+            val locales = Resources.getSystem().configuration.locales
+            if (!locales.isEmpty) locales.get(0) else Locale.getDefault()
+        }.getOrDefault(Locale.getDefault())
+    }
+    val targetLocale = remember(language, systemLocale) {
+        localeForAppLanguage(language, systemLocale)
+    }
+    val localizedConfiguration = remember(baseConfiguration, targetLocale) {
+        Configuration(baseConfiguration).apply {
+            setLocale(targetLocale)
+            setLayoutDirection(targetLocale)
+        }
+    }
+    val localizedResources = remember(baseContext, localizedConfiguration) {
+        baseContext.createConfigurationContext(localizedConfiguration).resources
+    }
+    val localizedContext = remember(baseContext, localizedResources) {
+        LocalizedActivityContextWrapper(baseContext, localizedResources)
+    }
     val colorScheme = remember(themePreset) { colorSchemeForPreset(themePreset) }
-    val strings = remember(language) { stringsForLanguage(language) }
+    val strings = remember(language, systemLocale) { stringsForLanguage(language, systemLocale) }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val isCompactPhone = maxWidth < 600.dp
@@ -325,6 +369,9 @@ fun DriveCineTheme(
         }
 
         CompositionLocalProvider(
+            LocalConfiguration provides localizedConfiguration,
+            LocalResources provides localizedResources,
+            LocalContext provides localizedContext,
             LocalIsCompactPhone provides isCompactPhone,
             LocalDriveCineDimens provides dimens,
             LocalAppThemePreset provides themePreset,

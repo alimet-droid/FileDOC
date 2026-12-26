@@ -216,9 +216,9 @@ fun CreateEncryptedFolderDialog(
                     singleLine = true,
                     isError = confirmPassword.isNotEmpty() && !passwordsMatch,
                     supportingText = if (password.isNotEmpty() && password.length < 4) {
-                        { Text("Şifre en az 4 karakter olmalıdır.") }
+                        { Text(stringResource(R.string.vault_pw_min_length_error)) }
                     } else if (confirmPassword.isNotEmpty() && !passwordsMatch) {
-                        { Text("Şifreler eşleşmiyor.") }
+                        { Text(stringResource(R.string.vault_pw_mismatch_error)) }
                     } else null,
                     visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),

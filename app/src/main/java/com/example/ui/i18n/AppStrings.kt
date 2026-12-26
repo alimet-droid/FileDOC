@@ -702,6 +702,19 @@ val RussianStrings = AppStrings(
     settingAutoFullscreenDesc = "Автоматически открывать папки, видео и фото на весь экран"
 )
 
+fun localeForAppLanguage(
+    language: AppLanguage,
+    systemLocale: Locale = Locale.getDefault()
+): Locale = when (language) {
+    AppLanguage.TR -> Locale.forLanguageTag("tr")
+    AppLanguage.EN -> Locale.forLanguageTag("en")
+    AppLanguage.DE -> Locale.forLanguageTag("de")
+    AppLanguage.FR -> Locale.forLanguageTag("fr")
+    AppLanguage.ES -> Locale.forLanguageTag("es")
+    AppLanguage.RU -> Locale.forLanguageTag("ru")
+    AppLanguage.SYSTEM -> systemLocale
+}
+
 fun stringsForLanguage(
     language: AppLanguage,
     systemLocale: Locale = Locale.getDefault()

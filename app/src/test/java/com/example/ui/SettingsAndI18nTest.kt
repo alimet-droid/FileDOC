@@ -6,6 +6,7 @@ import com.example.data.model.AppThemePreset
 import com.example.ui.i18n.EnglishStrings
 import com.example.ui.i18n.GermanStrings
 import com.example.ui.i18n.TurkishStrings
+import com.example.ui.i18n.localeForAppLanguage
 import com.example.ui.i18n.stringsForLanguage
 import com.example.ui.theme.DriveCinePhoneTypography
 import com.example.ui.theme.DriveCineTypography
@@ -78,5 +79,17 @@ class SettingsAndI18nTest {
         assertEquals(AppThemePreset.OCEAN_CYAN, AppThemePreset.fromStored("OCEAN_CYAN"))
         assertEquals(AppLanguage.TR, AppLanguage.fromStored("unknown"))
         assertEquals(AppLanguage.FR, AppLanguage.fromStored("fr"))
+    }
+
+    @Test
+    fun localeForAppLanguageMapsEveryLanguageDeterministically() {
+        assertEquals("tr", localeForAppLanguage(AppLanguage.TR).language)
+        assertEquals("en", localeForAppLanguage(AppLanguage.EN).language)
+        assertEquals("de", localeForAppLanguage(AppLanguage.DE).language)
+        assertEquals("fr", localeForAppLanguage(AppLanguage.FR).language)
+        assertEquals("es", localeForAppLanguage(AppLanguage.ES).language)
+        assertEquals("ru", localeForAppLanguage(AppLanguage.RU).language)
+        assertEquals("de", localeForAppLanguage(AppLanguage.SYSTEM, Locale.GERMAN).language)
+        assertEquals("fr", localeForAppLanguage(AppLanguage.SYSTEM, Locale.FRENCH).language)
     }
 }

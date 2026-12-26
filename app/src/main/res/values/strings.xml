@@ -455,4 +455,31 @@
     <string name="doc_rtf_hint">Dahili Zengin Metin (.rtf) okuyucu ile açıldı.</string>
     <string name="doc_odt_hint">Dahili OpenDocument (.odt) okuyucu ile açıldı.</string>
     <string name="doc_epub_hint">Dahili E-Kitap (.epub) okuyucu ile açıldı.</string>
+
+    <!-- Additional Localized Labels -->
+    <string name="action_grant_permission">İzin Ver</string>
+    <string name="action_create">Oluştur</string>
+    <string name="action_create_and_open">Oluştur ve Aç</string>
+    <string name="action_open">Aç</string>
+    <string name="action_open_edit">Aç / Düzenle</string>
+    <string name="action_close">Kapat</string>
+    <string name="action_clear">Temizle</string>
+    <string name="action_select">Seç</string>
+    <string name="folder_parent_up">.. (Üst Klasör)</string>
+    <string name="quick_folder_downloads">İndirilenler</string>
+    <string name="quick_folder_documents">Belgeler</string>
+    <string name="quick_folder_movies">Filmler</string>
+    <string name="quick_folder_camera">Kamera (DCIM)</string>
+    <string name="quick_folder_pictures">Resimler</string>
+    <string name="quick_folder_music">Müzik</string>
+    <string name="prop_type_label">Tür</string>
+    <string name="prop_type_folder">Klasör</string>
+    <string name="doc_no_table_data">Tablo verisi bulunamadı.</string>
+    <string name="doc_no_slides">Sunum slaytı bulunamadı.</string>
+    <string name="player_builtin_badge">Yerleşik Oynatıcı</string>
+    <string name="player_subtitles_short">Altyazı</string>
+    <string name="player_external_short">Harici Oynatıcı</string>
+    <string name="vault_pw_min_length_error">Şifre en az 4 karakter olmalıdır.</string>
+    <string name="vault_pw_mismatch_error">Şifreler eşleşmiyor.</string>
+    <string name="fm_link_device_folder_desc">Download, Documents, DCIM veya SD Kart bağla</string>
 </resources>

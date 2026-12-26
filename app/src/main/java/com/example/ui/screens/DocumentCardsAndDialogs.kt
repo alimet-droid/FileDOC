@@ -492,8 +492,8 @@ private fun DocumentActionDropdownMenu(
                 Text(
                     when {
                         isArchiveFile -> stringResource(R.string.archive_open_action)
-                        doc.isEditableInApp -> "Aç / Düzenle"
-                        else -> "Aç"
+                        doc.isEditableInApp -> stringResource(R.string.action_open_edit)
+                        else -> stringResource(R.string.action_open)
                     }
                 )
             },
@@ -792,7 +792,7 @@ fun CreateNewDocumentDialog(
                 ),
                 modifier = Modifier.testTag("new_doc_confirm_button")
             ) {
-                Text("Oluştur ve Aç", fontWeight = FontWeight.Bold)
+                Text(stringResource(R.string.action_create_and_open), fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {
@@ -836,7 +836,7 @@ fun CreateNewFolderDialog(
                 ),
                 modifier = Modifier.testTag("new_folder_confirm_button")
             ) {
-                Text("Oluştur", fontWeight = FontWeight.Bold)
+                Text(stringResource(R.string.action_create), fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {
@@ -878,7 +878,7 @@ fun RenameItemDialog(
                     contentColor = ObsidianBase
                 )
             ) {
-                Text("Kaydet", fontWeight = FontWeight.Bold)
+                Text(stringResource(R.string.action_save), fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {

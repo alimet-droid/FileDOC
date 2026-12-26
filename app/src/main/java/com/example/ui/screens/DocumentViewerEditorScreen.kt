@@ -799,7 +799,7 @@ private fun SpreadsheetDocumentViewer(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("Tablo verisi bulunamadı.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(stringResource(R.string.doc_no_table_data), color = MaterialTheme.colorScheme.onSurfaceVariant)
                     OutlinedButton(onClick = onOpenExternally) {
                         Text(stringResource(R.string.action_open_external))
                     }
@@ -864,7 +864,7 @@ private fun PresentationDocumentViewer(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text("Sunum slaytı bulunamadı.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(stringResource(R.string.doc_no_slides), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 OutlinedButton(onClick = onOpenExternally) {
                     Text(stringResource(R.string.action_open_external))
                 }

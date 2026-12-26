@@ -137,6 +137,12 @@ fun sourceTypeAccent(type: MediaSourceType): Color = when (type) {
 }
 
 @Composable
+fun localizeDefaultRootName(name: String): String = when (name) {
+    "Dahili Depolama" -> stringResource(R.string.fm_internal_storage_title)
+    else -> name
+}
+
+@Composable
 fun MultiTabBar(
     tabs: List<FileManagerTab>,
     activeTabId: String,
@@ -198,7 +204,7 @@ fun MultiTabBar(
                         )
                         Column(modifier = Modifier.widthIn(max = if (dimens.isCompactPhone) 104.dp else 128.dp)) {
                             Text(
-                                text = tab.displayTitle,
+                                text = localizeDefaultRootName(tab.displayTitle),
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
                                 color = if (isActive) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -207,7 +213,7 @@ fun MultiTabBar(
                             )
                             if (tab.breadcrumbs.size > 1) {
                                 Text(
-                                    text = tab.sourceName,
+                                    text = localizeDefaultRootName(tab.sourceName),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
                                     maxLines = 1,
@@ -865,17 +871,23 @@ fun InternalStorageHeaderCard(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                val quickDownloads = stringResource(R.string.quick_folder_downloads)
+                val quickDocuments = stringResource(R.string.quick_folder_documents)
+                val quickMovies = stringResource(R.string.quick_folder_movies)
+                val quickCamera = stringResource(R.string.quick_folder_camera)
+                val quickPictures = stringResource(R.string.quick_folder_pictures)
+                val quickMusic = stringResource(R.string.quick_folder_music)
+                val shortcuts = listOf(
+                    Triple("Download", quickDownloads, Icons.Rounded.Download),
+                    Triple("Documents", quickDocuments, Icons.Rounded.Description),
+                    Triple("Movies", quickMovies, Icons.Rounded.Movie),
+                    Triple("DCIM", quickCamera, Icons.Rounded.PhotoCamera),
+                    Triple("Pictures", quickPictures, Icons.Rounded.Image),
+                    Triple("Music", quickMusic, Icons.Rounded.MusicNote)
+                )
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(if (dimens.isCompactPhone) 6.dp else 8.dp)
                 ) {
-                    val shortcuts = listOf(
-                        Triple("Download", "İndirilenler", Icons.Rounded.Download),
-                        Triple("Documents", "Belgeler", Icons.Rounded.Description),
-                        Triple("Movies", "Filmler", Icons.Rounded.Movie),
-                        Triple("DCIM", "Kamera (DCIM)", Icons.Rounded.PhotoCamera),
-                        Triple("Pictures", "Resimler", Icons.Rounded.Image),
-                        Triple("Music", "Müzik", Icons.Rounded.MusicNote)
-                    )
                     items(shortcuts) { (folder, label, icon) ->
                         Surface(
                             onClick = { onOpenLocalQuickFolder(folder, label) },
@@ -1078,7 +1090,7 @@ fun NewTabPickerSheetContent(
                 icon = Icons.Rounded.FolderOpen,
                 accent = CloudCyan,
                 title = stringResource(R.string.fm_link_device_folder),
-                subtitle = "Download, Documents, DCIM veya SD Kart bağla",
+                subtitle = stringResource(R.string.fm_link_device_folder_desc),
                 testTag = "new_tab_link_saf",
                 onClick = onLinkSafFolder
             )
@@ -1302,7 +1314,10 @@ fun ItemPropertiesDialog(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 PropertyLine("Ad", info.item.name)
                 PropertyLine("Konum", info.locationLabel)
-                PropertyLine("Tür", if (info.item.isDirectory) "Klasör" else info.item.mimeType)
+                PropertyLine(
+                    stringResource(R.string.prop_type_label),
+                    if (info.item.isDirectory) stringResource(R.string.prop_type_folder) else info.item.mimeType
+                )
                 PropertyLine(
                     "Boyut",
                     FormatUtils.formatFileSize(info.resolvedSizeBytes).ifEmpty { "0 B" }
@@ -1330,7 +1345,7 @@ fun ItemPropertiesDialog(
                 onClick = onDismiss,
                 modifier = Modifier.testTag("properties_close_button")
             ) {
-                Text("Tamam")
+                Text(stringResource(R.string.action_close))
             }
         }
     )

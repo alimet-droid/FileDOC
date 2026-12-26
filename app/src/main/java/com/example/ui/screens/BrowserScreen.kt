@@ -592,8 +592,10 @@ fun BrowserScreen(
                             } else {
                                 Column {
                                     Text(
-                                        text = browserState.breadcrumbs.lastOrNull()?.name
-                                            ?: stringResource(R.string.app_name),
+                                        text = localizeDefaultRootName(
+                                            browserState.breadcrumbs.lastOrNull()?.name
+                                                ?: stringResource(R.string.app_name)
+                                        ),
                                         style = MaterialTheme.typography.titleLarge,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
@@ -953,7 +955,7 @@ fun BrowserScreen(
                                         modifier = Modifier.testTag("media_tab_grant_all_files_button")
                                     ) {
                                         Text(
-                                            text = "İzin Ver",
+                                            text = stringResource(R.string.action_grant_permission),
                                             style = MaterialTheme.typography.labelMedium,
                                             fontWeight = FontWeight.Bold
                                         )
@@ -1849,7 +1851,7 @@ private fun BreadcrumbStrip(
                     .clickable(enabled = !isLast) { onSelect(index) }
             ) {
                 Text(
-                    text = crumb.name,
+                    text = localizeDefaultRootName(crumb.name),
                     style = MaterialTheme.typography.labelMedium,
                     color = if (isLast) CinemaAmber else MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -2613,7 +2615,7 @@ private fun BrowserLoadingState() {
                 strokeWidth = 3.dp
             )
             Text(
-                text = "Medya klasörleri yükleniyor…",
+                text = stringResource(R.string.loading_more_files),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -2888,7 +2890,7 @@ private fun AccountSheetContent(
             ) {
                 Column {
                     Text(
-                        text = "Yerel Küçük Resim Önbelleği",
+                        text = LocalAppStrings.current.settingThumbCacheTitle,
                         style = MaterialTheme.typography.titleSmall
                     )
                     Text(
@@ -2912,7 +2914,7 @@ private fun AccountSheetContent(
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Temizle")
+                    Text(stringResource(R.string.action_clear))
                 }
             }
         }

@@ -1346,7 +1346,7 @@ private fun VaultSubfolderDropdownMenu(
         containerColor = ObsidianSurfaceElevated
     ) {
         DropdownMenuItem(
-            text = { Text("Aç") },
+            text = { Text(stringResource(R.string.action_open)) },
             leadingIcon = { Icon(Icons.Rounded.FolderOpen, contentDescription = null, tint = CloudCyan) },
             onClick = {
                 onDismiss()

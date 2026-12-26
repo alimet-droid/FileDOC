@@ -923,7 +923,7 @@ fun VideoPlayerScreen(
                                 shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier.testTag("player_error_external_button")
                             ) {
-                                Text("Yerleşik Oynatıcı")
+                                Text(stringResource(R.string.player_builtin_badge))
                             }
                         }
                     }
@@ -1596,7 +1596,7 @@ fun VideoPlayerScreen(
                                 testTag = "portrait_filters_pill"
                             )
                             ProActionPill(
-                                label = "Altyazı",
+                                label = stringResource(R.string.player_subtitles_short),
                                 icon = Icons.Rounded.Subtitles,
                                 active = !subtitlesDisabled && (
                                     attachedExternalSubtitle != null || embeddedSubtitles.any { it.isSelected }
@@ -1605,14 +1605,14 @@ fun VideoPlayerScreen(
                                 testTag = "portrait_subtitles_pill"
                             )
                             ProActionPill(
-                                label = "Paylaş / Yayınla",
+                                label = stringResource(R.string.player_share_action),
                                 icon = Icons.Rounded.Share,
                                 active = false,
                                 onClick = { showShareSheet = true },
                                 testTag = "portrait_share_pill"
                             )
                             ProActionPill(
-                                label = "Harici Oynatıcı",
+                                label = stringResource(R.string.player_external_short),
                                 icon = Icons.AutoMirrored.Rounded.OpenInNew,
                                 active = false,
                                 onClick = {

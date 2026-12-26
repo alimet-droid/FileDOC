@@ -154,12 +154,13 @@ fun InAppFolderPickerDialog(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                val internalStorageTitle = stringResource(R.string.fm_internal_storage_title)
                 // Volume switcher chips (Internal Storage + Mounted USB drives + SAF USB sources)
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     item {
                         FilterChip(
                             selected = state.safSourceId == null && state.rootPath == localRootPath,
-                            onClick = { onSwitchVolume(localRootPath, "Dahili Depolama", null) },
+                            onClick = { onSwitchVolume(localRootPath, internalStorageTitle, null) },
                             leadingIcon = {
                                 Icon(
                                     Icons.Rounded.PhoneAndroid,
@@ -167,7 +168,7 @@ fun InAppFolderPickerDialog(
                                     modifier = Modifier.size(16.dp)
                                 )
                             },
-                            label = { Text("Dahili Depolama") },
+                            label = { Text(internalStorageTitle) },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = CinemaAmberContainer,
                                 selectedLabelColor = CinemaAmber
@@ -272,7 +273,7 @@ fun InAppFolderPickerDialog(
                                             modifier = Modifier.size(20.dp)
                                         )
                                         Text(
-                                            text = ".. (Üst Klasör)",
+                                            text = stringResource(R.string.folder_parent_up),
                                             style = MaterialTheme.typography.bodyMedium,
                                             fontWeight = FontWeight.SemiBold,
                                             color = MaterialTheme.colorScheme.onSurface
@@ -370,7 +371,7 @@ fun InAppFolderPickerDialog(
                         if (state.directories.isEmpty() && (state.mode == InAppPickerMode.PICK_FOLDER || state.files.isEmpty())) {
                             item {
                                 Text(
-                                    text = "Bu klasörde alt öğe yok",
+                                    text = stringResource(R.string.empty_folder_title),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(vertical = 16.dp, horizontal = 8.dp)
@@ -434,7 +435,7 @@ fun InAppFolderPickerDialog(
                     enabled = newFolderName.trim().isNotEmpty(),
                     colors = ButtonDefaults.buttonColors(containerColor = CinemaAmber, contentColor = ObsidianBase)
                 ) {
-                    Text("Oluştur", fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.action_create), fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
