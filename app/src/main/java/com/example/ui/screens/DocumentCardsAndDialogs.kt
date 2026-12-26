@@ -90,8 +90,8 @@ fun documentAccentColor(kind: DocumentKind): Color = when (kind) {
     DocumentKind.EPUB -> Color(0xFFFFB74D)
     DocumentKind.XLSX -> Color(0xFF66BB6A)
     DocumentKind.PPTX -> Color(0xFFFF7043)
-    DocumentKind.MARKDOWN -> CloudCyan
-    DocumentKind.CODE -> CinemaAmber
+    DocumentKind.MARKDOWN -> Color(0xFF29B6F6)
+    DocumentKind.CODE -> Color(0xFFF5A623)
     DocumentKind.CSV -> Color(0xFF26A69A)
     DocumentKind.TEXT -> Color(0xFF90CAF9)
     DocumentKind.AUDIO -> Color(0xFFEC407A)

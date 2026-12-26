@@ -8,6 +8,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
+import android.view.WindowManager
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -18,6 +19,7 @@ import androidx.activity.viewModels
 import androidx.fragment.app.FragmentActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -41,6 +43,7 @@ import com.example.ui.screens.EncryptedVaultScreen
 import com.example.ui.screens.ImageViewerScreen
 import com.example.ui.screens.InAppFolderPickerDialog
 import com.example.ui.screens.MoveToVaultPickerDialog
+import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.UnlockVaultPasswordDialog
 import com.example.ui.screens.VideoPlayerScreen
 import com.example.ui.theme.DriveCineTheme
@@ -58,7 +61,40 @@ class MainActivity : FragmentActivity() {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         )
         setContent {
-            DriveCineTheme {
+            val appSettings by driveViewModel.appSettings.collectAsStateWithLifecycle()
+
+            LaunchedEffect(appSettings.theme.isLight) {
+                val barStyle = if (appSettings.theme.isLight) {
+                    SystemBarStyle.light(
+                        android.graphics.Color.TRANSPARENT,
+                        android.graphics.Color.TRANSPARENT
+                    )
+                } else {
+                    SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                }
+                enableEdgeToEdge(
+                    statusBarStyle = barStyle,
+                    navigationBarStyle = barStyle
+                )
+            }
+
+            DisposableEffect(appSettings.keepScreenOn) {
+                if (appSettings.keepScreenOn) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
+                onDispose {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
+            }
+
+            DriveCineTheme(
+                themePreset = appSettings.theme,
+                fontScale = appSettings.clampedFontScale,
+                compactMode = appSettings.compactMode,
+                language = appSettings.language
+            ) {
                 DriveCineApp(viewModel = driveViewModel)
             }
         }
@@ -114,6 +150,8 @@ private fun DriveCineApp(
     val discoveredVaults by viewModel.discoveredVaults.collectAsStateWithLifecycle()
     val archiveSession by viewModel.archiveSession.collectAsStateWithLifecycle()
     val inAppPickerState by viewModel.inAppPickerState.collectAsStateWithLifecycle()
+    val appSettings by viewModel.appSettings.collectAsStateWithLifecycle()
+    val isSettingsOpen by viewModel.isSettingsOpen.collectAsStateWithLifecycle()
     val selectedItems = remember(browserState, selectedItemKeys) {
         viewModel.getSelectedManagedItems()
     }
@@ -353,6 +391,34 @@ private fun DriveCineApp(
     val activeVault = vaultSession
     val activeArchive = archiveSession
     when {
+                isSettingsOpen -> {
+                    SettingsScreen(
+                        settings = appSettings,
+                        isGridView = isGridView,
+                        gridColumns = gridColumns,
+                        showHiddenFiles = showHiddenFiles,
+                        useExternalPlayer = useExternalPlayer,
+                        videoThumbnailSeconds = videoThumbnailSeconds,
+                        cacheSizeBytes = browserState.thumbCacheSizeBytes,
+                        onSelectTheme = { preset -> viewModel.setAppTheme(preset) },
+                        onSelectLanguage = { lang -> viewModel.setAppLanguage(lang) },
+                        onSetFontScale = { scale -> viewModel.setFontScale(scale) },
+                        onSetGridView = { grid -> viewModel.setGridView(grid) },
+                        onSetGridColumns = { cols -> viewModel.setGridColumns(cols) },
+                        onSetCompactMode = { enabled -> viewModel.setCompactMode(enabled) },
+                        onSetShowHiddenFiles = { enabled -> viewModel.setShowHiddenFiles(enabled) },
+                        onSetShowFileDetails = { enabled -> viewModel.setShowFileDetails(enabled) },
+                        onSetConfirmBeforeDelete = { enabled -> viewModel.setConfirmBeforeDelete(enabled) },
+                        onSetUseExternalPlayer = { enabled -> viewModel.setUseExternalPlayer(enabled) },
+                        onSetAutoResumePlayback = { enabled -> viewModel.setAutoResumePlayback(enabled) },
+                        onSetKeepScreenOn = { enabled -> viewModel.setKeepScreenOn(enabled) },
+                        onSetVideoThumbnailSeconds = { sec -> viewModel.setVideoThumbnailSeconds(sec) },
+                        onClearCache = { viewModel.clearThumbnailCache() },
+                        onResetAllSettings = { viewModel.resetAppSettings() },
+                        onClose = { viewModel.closeSettings() }
+                    )
+                }
+
                 activeDocSession != null -> {
                     DocumentViewerEditorScreen(
                         session = activeDocSession,
@@ -371,7 +437,7 @@ private fun DriveCineApp(
                         session = activeVideoSession,
                         okHttpClient = viewModel.okHttpClient,
                         thumbnailStates = thumbnailStates,
-                        savedPositions = savedPositions,
+                        savedPositions = if (appSettings.autoResumePlayback) savedPositions else emptyMap(),
                         onCreateScrubSession = { video -> viewModel.createScrubPreviewSession(video) },
                         onLoadDriveSubtitles = { video -> viewModel.loadSubtitlesForVideo(video) },
                         onOpenInExternalPlayer = { video ->
@@ -630,7 +696,10 @@ private fun DriveCineApp(
                         discoveredVaults = discoveredVaults,
                         vaultStorageTargets = vaultStorageTargets,
                         onOpenVault = { loc -> viewModel.openDiscoveredVault(loc) },
-                        onRefreshVaults = { viewModel.refreshDiscoveredVaults() }
+                        onRefreshVaults = { viewModel.refreshDiscoveredVaults() },
+                        confirmBeforeDelete = appSettings.confirmBeforeDelete,
+                        showFileDetails = appSettings.showFileDetails,
+                        onOpenSettings = { viewModel.openSettings() }
                     )
                 }
             }

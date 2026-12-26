@@ -3,48 +3,224 @@ package com.example.ui.theme
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.data.model.AppLanguage
+import com.example.data.model.AppThemePreset
+import com.example.ui.i18n.LocalAppStrings
+import com.example.ui.i18n.stringsForLanguage
 
-private val DriveCineDarkColorScheme = darkColorScheme(
-    primary = CinemaAmber,
-    onPrimary = CinemaAmberDeep,
-    primaryContainer = CinemaAmberContainer,
-    onPrimaryContainer = CinemaAmberBright,
-    secondary = CloudCyan,
-    onSecondary = CloudCyanDeep,
-    secondaryContainer = CloudCyanContainer,
-    onSecondaryContainer = CloudCyan,
-    tertiary = ReelCoral,
-    onTertiary = ObsidianBase,
-    tertiaryContainer = ReelCoralContainer,
-    onTertiaryContainer = ReelCoral,
-    background = ObsidianBase,
-    onBackground = BoneWhite,
-    surface = ObsidianSurface,
-    onSurface = BoneWhite,
-    surfaceVariant = ObsidianSurfaceElevated,
-    onSurfaceVariant = MistGray,
-    surfaceContainerLowest = ObsidianBase,
-    surfaceContainerLow = ObsidianSurface,
-    surfaceContainer = ObsidianSurfaceElevated,
-    surfaceContainerHigh = ObsidianSurfaceHighest,
-    surfaceContainerHighest = ObsidianSurfaceHighest,
-    outline = ObsidianOutline,
-    outlineVariant = ObsidianOutlineSubtle,
+private val MidnightAmberColorScheme = darkColorScheme(
+    primary = MidnightPrimary,
+    onPrimary = MidnightOnPrimary,
+    primaryContainer = MidnightPrimaryContainer,
+    onPrimaryContainer = MidnightPrimaryBright,
+    secondary = MidnightSecondary,
+    onSecondary = MidnightOnSecondary,
+    secondaryContainer = MidnightSecondaryContainer,
+    onSecondaryContainer = MidnightSecondary,
+    tertiary = MidnightTertiary,
+    onTertiary = MidnightBase,
+    tertiaryContainer = MidnightTertiaryContainer,
+    onTertiaryContainer = MidnightTertiary,
+    background = MidnightBase,
+    onBackground = MidnightOnBg,
+    surface = MidnightSurface,
+    onSurface = MidnightOnBg,
+    surfaceVariant = MidnightElevated,
+    onSurfaceVariant = MidnightOnSurfaceVar,
+    surfaceContainerLowest = MidnightBase,
+    surfaceContainerLow = MidnightSurface,
+    surfaceContainer = MidnightElevated,
+    surfaceContainerHigh = MidnightHighest,
+    surfaceContainerHighest = MidnightHighest,
+    outline = MidnightOutline,
+    outlineVariant = MidnightOutlineSubtle,
     error = CrimsonError,
-    onError = ObsidianBase,
+    onError = MidnightBase,
     errorContainer = CrimsonErrorContainer,
     onErrorContainer = CrimsonError
 )
+
+private val OceanCyanColorScheme = darkColorScheme(
+    primary = OceanPrimary,
+    onPrimary = OceanOnPrimary,
+    primaryContainer = OceanPrimaryContainer,
+    onPrimaryContainer = OceanPrimaryBright,
+    secondary = OceanSecondary,
+    onSecondary = OceanOnSecondary,
+    secondaryContainer = OceanSecondaryContainer,
+    onSecondaryContainer = OceanSecondary,
+    tertiary = OceanTertiary,
+    onTertiary = OceanBase,
+    tertiaryContainer = OceanTertiaryContainer,
+    onTertiaryContainer = OceanTertiary,
+    background = OceanBase,
+    onBackground = OceanOnBg,
+    surface = OceanSurface,
+    onSurface = OceanOnBg,
+    surfaceVariant = OceanElevated,
+    onSurfaceVariant = OceanOnSurfaceVar,
+    surfaceContainerLowest = OceanBase,
+    surfaceContainerLow = OceanSurface,
+    surfaceContainer = OceanElevated,
+    surfaceContainerHigh = OceanHighest,
+    surfaceContainerHighest = OceanHighest,
+    outline = OceanOutline,
+    outlineVariant = OceanOutlineSubtle,
+    error = CrimsonError,
+    onError = OceanBase,
+    errorContainer = CrimsonErrorContainer,
+    onErrorContainer = CrimsonError
+)
+
+private val EmeraldVaultColorScheme = darkColorScheme(
+    primary = EmeraldPrimary,
+    onPrimary = EmeraldOnPrimary,
+    primaryContainer = EmeraldPrimaryContainer,
+    onPrimaryContainer = EmeraldPrimaryBright,
+    secondary = EmeraldSecondary,
+    onSecondary = EmeraldOnSecondary,
+    secondaryContainer = EmeraldSecondaryContainer,
+    onSecondaryContainer = EmeraldSecondary,
+    tertiary = EmeraldTertiary,
+    onTertiary = EmeraldBase,
+    tertiaryContainer = EmeraldTertiaryContainer,
+    onTertiaryContainer = EmeraldTertiary,
+    background = EmeraldBase,
+    onBackground = EmeraldOnBg,
+    surface = EmeraldSurface,
+    onSurface = EmeraldOnBg,
+    surfaceVariant = EmeraldElevated,
+    onSurfaceVariant = EmeraldOnSurfaceVar,
+    surfaceContainerLowest = EmeraldBase,
+    surfaceContainerLow = EmeraldSurface,
+    surfaceContainer = EmeraldElevated,
+    surfaceContainerHigh = EmeraldHighest,
+    surfaceContainerHighest = EmeraldHighest,
+    outline = EmeraldOutline,
+    outlineVariant = EmeraldOutlineSubtle,
+    error = CrimsonError,
+    onError = EmeraldBase,
+    errorContainer = CrimsonErrorContainer,
+    onErrorContainer = CrimsonError
+)
+
+private val PureAmoledColorScheme = darkColorScheme(
+    primary = AmoledPrimary,
+    onPrimary = AmoledOnPrimary,
+    primaryContainer = AmoledPrimaryContainer,
+    onPrimaryContainer = AmoledPrimaryBright,
+    secondary = AmoledSecondary,
+    onSecondary = AmoledOnSecondary,
+    secondaryContainer = AmoledSecondaryContainer,
+    onSecondaryContainer = AmoledSecondary,
+    tertiary = AmoledTertiary,
+    onTertiary = AmoledBase,
+    tertiaryContainer = AmoledTertiaryContainer,
+    onTertiaryContainer = AmoledTertiary,
+    background = AmoledBase,
+    onBackground = AmoledOnBg,
+    surface = AmoledSurface,
+    onSurface = AmoledOnBg,
+    surfaceVariant = AmoledElevated,
+    onSurfaceVariant = AmoledOnSurfaceVar,
+    surfaceContainerLowest = AmoledBase,
+    surfaceContainerLow = AmoledSurface,
+    surfaceContainer = AmoledElevated,
+    surfaceContainerHigh = AmoledHighest,
+    surfaceContainerHighest = AmoledHighest,
+    outline = AmoledOutline,
+    outlineVariant = AmoledOutlineSubtle,
+    error = CrimsonError,
+    onError = AmoledBase,
+    errorContainer = CrimsonErrorContainer,
+    onErrorContainer = CrimsonError
+)
+
+private val CrimsonSunsetColorScheme = darkColorScheme(
+    primary = CrimsonPrimary,
+    onPrimary = CrimsonOnPrimary,
+    primaryContainer = CrimsonPrimaryContainer,
+    onPrimaryContainer = CrimsonPrimaryBright,
+    secondary = CrimsonSecondary,
+    onSecondary = CrimsonOnSecondary,
+    secondaryContainer = CrimsonSecondaryContainer,
+    onSecondaryContainer = CrimsonSecondary,
+    tertiary = CrimsonTertiary,
+    onTertiary = CrimsonBase,
+    tertiaryContainer = CrimsonTertiaryContainer,
+    onTertiaryContainer = CrimsonTertiary,
+    background = CrimsonBase,
+    onBackground = CrimsonOnBg,
+    surface = CrimsonSurface,
+    onSurface = CrimsonOnBg,
+    surfaceVariant = CrimsonElevated,
+    onSurfaceVariant = CrimsonOnSurfaceVar,
+    surfaceContainerLowest = CrimsonBase,
+    surfaceContainerLow = CrimsonSurface,
+    surfaceContainer = CrimsonElevated,
+    surfaceContainerHigh = CrimsonHighest,
+    surfaceContainerHighest = CrimsonHighest,
+    outline = CrimsonOutline,
+    outlineVariant = CrimsonOutlineSubtle,
+    error = CrimsonError,
+    onError = CrimsonBase,
+    errorContainer = CrimsonErrorContainer,
+    onErrorContainer = CrimsonError
+)
+
+private val DaylightPaperColorScheme = lightColorScheme(
+    primary = DaylightPrimary,
+    onPrimary = DaylightOnPrimary,
+    primaryContainer = DaylightPrimaryContainer,
+    onPrimaryContainer = DaylightPrimaryBright,
+    secondary = DaylightSecondary,
+    onSecondary = DaylightOnSecondary,
+    secondaryContainer = DaylightSecondaryContainer,
+    onSecondaryContainer = DaylightSecondary,
+    tertiary = DaylightTertiary,
+    onTertiary = DaylightOnTertiary,
+    tertiaryContainer = DaylightTertiaryContainer,
+    onTertiaryContainer = DaylightTertiary,
+    background = DaylightBase,
+    onBackground = DaylightOnBg,
+    surface = DaylightSurface,
+    onSurface = DaylightOnBg,
+    surfaceVariant = DaylightElevated,
+    onSurfaceVariant = DaylightOnSurfaceVar,
+    surfaceContainerLowest = DaylightSurface,
+    surfaceContainerLow = DaylightBase,
+    surfaceContainer = DaylightElevated,
+    surfaceContainerHigh = DaylightHighest,
+    surfaceContainerHighest = DaylightHighest,
+    outline = DaylightOutline,
+    outlineVariant = DaylightOutlineSubtle,
+    error = DaylightError,
+    onError = DaylightSurface,
+    errorContainer = DaylightErrorContainer,
+    onErrorContainer = DaylightError
+)
+
+fun colorSchemeForPreset(preset: AppThemePreset): ColorScheme = when (preset) {
+    AppThemePreset.MIDNIGHT_AMBER -> MidnightAmberColorScheme
+    AppThemePreset.OCEAN_CYAN -> OceanCyanColorScheme
+    AppThemePreset.EMERALD_VAULT -> EmeraldVaultColorScheme
+    AppThemePreset.PURE_AMOLED -> PureAmoledColorScheme
+    AppThemePreset.CRIMSON_SUNSET -> CrimsonSunsetColorScheme
+    AppThemePreset.DAYLIGHT_PAPER -> DaylightPaperColorScheme
+}
 
 private val DriveCineShapes = Shapes(
     extraSmall = RoundedCornerShape(8.dp),
@@ -113,23 +289,50 @@ val PhoneDriveCineDimens = DriveCineDimens(
 
 val LocalIsCompactPhone = staticCompositionLocalOf { false }
 val LocalDriveCineDimens = staticCompositionLocalOf { TabletDriveCineDimens }
+val LocalAppThemePreset = staticCompositionLocalOf { AppThemePreset.MIDNIGHT_AMBER }
+val LocalAppFontScale = staticCompositionLocalOf { 1.0f }
 
 @Composable
 fun DriveCineTheme(
+    themePreset: AppThemePreset = AppThemePreset.MIDNIGHT_AMBER,
+    fontScale: Float = 1.0f,
+    compactMode: Boolean = false,
+    language: AppLanguage = AppLanguage.TR,
     content: @Composable () -> Unit
 ) {
+    val colorScheme = remember(themePreset) { colorSchemeForPreset(themePreset) }
+    val strings = remember(language) { stringsForLanguage(language) }
+
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val isCompactPhone = maxWidth < 600.dp
-        val typography = if (isCompactPhone) DriveCinePhoneTypography else DriveCineTypography
+        val baseTypography = if (isCompactPhone) DriveCinePhoneTypography else DriveCineTypography
+        val typography = remember(baseTypography, fontScale) {
+            baseTypography.scaledBy(fontScale)
+        }
         val shapes = if (isCompactPhone) DriveCinePhoneShapes else DriveCineShapes
-        val dimens = if (isCompactPhone) PhoneDriveCineDimens else TabletDriveCineDimens
+        val baseDimens = if (isCompactPhone) PhoneDriveCineDimens else TabletDriveCineDimens
+        val dimens = remember(baseDimens, compactMode) {
+            if (!compactMode) {
+                baseDimens
+            } else {
+                baseDimens.copy(
+                    screenHorizontalPadding = (baseDimens.screenHorizontalPadding - 2.dp).coerceAtLeast(6.dp),
+                    cardPadding = (baseDimens.cardPadding - 3.dp).coerceAtLeast(6.dp),
+                    itemSpacing = (baseDimens.itemSpacing - 2.dp).coerceAtLeast(4.dp),
+                    gridSpacing = (baseDimens.gridSpacing - 2.dp).coerceAtLeast(4.dp)
+                )
+            }
+        }
 
         CompositionLocalProvider(
             LocalIsCompactPhone provides isCompactPhone,
-            LocalDriveCineDimens provides dimens
+            LocalDriveCineDimens provides dimens,
+            LocalAppThemePreset provides themePreset,
+            LocalAppFontScale provides fontScale,
+            LocalAppStrings provides strings
         ) {
             MaterialTheme(
-                colorScheme = DriveCineDarkColorScheme,
+                colorScheme = colorScheme,
                 typography = typography,
                 shapes = shapes,
                 content = content

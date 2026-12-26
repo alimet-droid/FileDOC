@@ -126,6 +126,7 @@ fun sourceTypeIcon(type: MediaSourceType): ImageVector = when (type) {
     MediaSourceType.WEBDAV, MediaSourceType.HTTP_SERVER -> Icons.Rounded.Language
 }
 
+@Composable
 fun sourceTypeAccent(type: MediaSourceType): Color = when (type) {
     MediaSourceType.LOCAL_DEVICE_STORAGE -> CinemaAmber
     MediaSourceType.INTERNAL_STORAGE, MediaSourceType.USB_STORAGE -> CloudCyan

@@ -10,6 +10,9 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.data.model.AppAppearanceSettings
+import com.example.data.model.AppLanguage
+import com.example.data.model.AppThemePreset
 import com.example.data.model.FavoriteFolderBookmark
 import com.example.data.model.FavoriteFolderBookmarkList
 import com.example.data.model.MediaSourceConfig
@@ -55,6 +58,28 @@ class PlaybackPrefsStore(
     private val keyVaultGridColumns = intPreferencesKey("vault_grid_columns")
     private val keyPlayerVolume = floatPreferencesKey("player_volume")
     private val keyVideoThumbCaptureSeconds = intPreferencesKey("video_thumb_capture_seconds")
+    private val keyAppTheme = stringPreferencesKey("app_theme_preset")
+    private val keyAppLanguage = stringPreferencesKey("app_language_code")
+    private val keyFontScale = floatPreferencesKey("app_font_scale")
+    private val keyCompactMode = booleanPreferencesKey("app_compact_mode")
+    private val keyConfirmBeforeDelete = booleanPreferencesKey("app_confirm_before_delete")
+    private val keyShowFileDetails = booleanPreferencesKey("app_show_file_details")
+    private val keyAutoResumePlayback = booleanPreferencesKey("app_auto_resume_playback")
+    private val keyKeepScreenOn = booleanPreferencesKey("app_keep_screen_on")
+
+    val appSettingsFlow: Flow<AppAppearanceSettings> = context.driveCineDataStore.data.map { prefs ->
+        AppAppearanceSettings(
+            theme = AppThemePreset.fromStored(prefs[keyAppTheme]),
+            language = AppLanguage.fromStored(prefs[keyAppLanguage]),
+            fontScale = (prefs[keyFontScale] ?: AppAppearanceSettings.DEFAULT_FONT_SCALE)
+                .coerceIn(AppAppearanceSettings.MIN_FONT_SCALE, AppAppearanceSettings.MAX_FONT_SCALE),
+            compactMode = prefs[keyCompactMode] ?: false,
+            confirmBeforeDelete = prefs[keyConfirmBeforeDelete] ?: true,
+            showFileDetails = prefs[keyShowFileDetails] ?: true,
+            autoResumePlayback = prefs[keyAutoResumePlayback] ?: true,
+            keepScreenOn = prefs[keyKeepScreenOn] ?: false
+        )
+    }
 
     val showHiddenFilesFlow: Flow<Boolean> = context.driveCineDataStore.data.map { prefs ->
         prefs[keyShowHiddenFiles] ?: false
@@ -210,6 +235,75 @@ class PlaybackPrefsStore(
         }.getOrNull() ?: return
         context.driveCineDataStore.edit { prefs ->
             prefs[keyFavoriteBookmarksJson] = json
+        }
+    }
+
+    suspend fun setAppTheme(theme: AppThemePreset) {
+        context.driveCineDataStore.edit { prefs ->
+            prefs[keyAppTheme] = theme.name
+        }
+    }
+
+    suspend fun setAppLanguage(language: AppLanguage) {
+        context.driveCineDataStore.edit { prefs ->
+            prefs[keyAppLanguage] = language.code
+        }
+    }
+
+    suspend fun setFontScale(scale: Float) {
+        context.driveCineDataStore.edit { prefs ->
+            prefs[keyFontScale] = scale.coerceIn(
+                AppAppearanceSettings.MIN_FONT_SCALE,
+                AppAppearanceSettings.MAX_FONT_SCALE
+            )
+        }
+    }
+
+    suspend fun setCompactMode(enabled: Boolean) {
+        context.driveCineDataStore.edit { prefs ->
+            prefs[keyCompactMode] = enabled
+        }
+    }
+
+    suspend fun setConfirmBeforeDelete(enabled: Boolean) {
+        context.driveCineDataStore.edit { prefs ->
+            prefs[keyConfirmBeforeDelete] = enabled
+        }
+    }
+
+    suspend fun setShowFileDetails(enabled: Boolean) {
+        context.driveCineDataStore.edit { prefs ->
+            prefs[keyShowFileDetails] = enabled
+        }
+    }
+
+    suspend fun setAutoResumePlayback(enabled: Boolean) {
+        context.driveCineDataStore.edit { prefs ->
+            prefs[keyAutoResumePlayback] = enabled
+        }
+    }
+
+    suspend fun setKeepScreenOn(enabled: Boolean) {
+        context.driveCineDataStore.edit { prefs ->
+            prefs[keyKeepScreenOn] = enabled
+        }
+    }
+
+    suspend fun resetAppSettings() {
+        context.driveCineDataStore.edit { prefs ->
+            prefs[keyAppTheme] = AppThemePreset.MIDNIGHT_AMBER.name
+            prefs[keyAppLanguage] = AppLanguage.TR.code
+            prefs[keyFontScale] = AppAppearanceSettings.DEFAULT_FONT_SCALE
+            prefs[keyCompactMode] = false
+            prefs[keyConfirmBeforeDelete] = true
+            prefs[keyShowFileDetails] = true
+            prefs[keyAutoResumePlayback] = true
+            prefs[keyKeepScreenOn] = false
+            prefs[keyIsGridView] = true
+            prefs[keyGridColumns] = DEFAULT_GRID_COLUMNS
+            prefs[keyShowHiddenFiles] = false
+            prefs[keyUseExternalPlayer] = false
+            prefs[keyVideoThumbCaptureSeconds] = DEFAULT_THUMB_CAPTURE_SECONDS
         }
     }
 

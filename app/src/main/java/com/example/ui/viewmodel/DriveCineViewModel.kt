@@ -29,6 +29,9 @@ import com.example.data.cache.ThumbnailPrefetchCoordinator
 import com.example.data.cache.VideoScrubPreviewSession
 import com.example.data.cache.VideoThumbnailEngine
 import com.example.data.documents.OfficeDocumentCodec
+import com.example.data.model.AppAppearanceSettings
+import com.example.data.model.AppLanguage
+import com.example.data.model.AppThemePreset
 import com.example.data.model.BrowserTab
 import com.example.data.model.ClipboardMode
 import com.example.data.model.DocumentKind
@@ -377,6 +380,15 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
 
     private val _documentSession = MutableStateFlow<DocumentEditorSessionState?>(null)
     val documentSession: StateFlow<DocumentEditorSessionState?> = _documentSession.asStateFlow()
+
+    private val _isSettingsOpen = MutableStateFlow(false)
+    val isSettingsOpen: StateFlow<Boolean> = _isSettingsOpen.asStateFlow()
+
+    val appSettings: StateFlow<AppAppearanceSettings> = prefsStore.appSettingsFlow.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.Eagerly,
+        initialValue = AppAppearanceSettings()
+    )
 
     val isGridView: StateFlow<Boolean> = prefsStore.isGridViewFlow.stateIn(
         scope = viewModelScope,
@@ -1435,6 +1447,80 @@ class DriveCineViewModel(application: Application) : AndroidViewModel(applicatio
     fun setUseExternalPlayer(useExternal: Boolean) {
         viewModelScope.launch {
             prefsStore.setUseExternalPlayer(useExternal)
+        }
+    }
+
+    fun openSettings() {
+        _isSettingsOpen.value = true
+    }
+
+    fun closeSettings() {
+        _isSettingsOpen.value = false
+    }
+
+    fun setAppTheme(theme: AppThemePreset) {
+        viewModelScope.launch {
+            prefsStore.setAppTheme(theme)
+        }
+    }
+
+    fun setAppLanguage(language: AppLanguage) {
+        viewModelScope.launch {
+            prefsStore.setAppLanguage(language)
+        }
+    }
+
+    fun setFontScale(scale: Float) {
+        viewModelScope.launch {
+            prefsStore.setFontScale(scale)
+        }
+    }
+
+    fun setCompactMode(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsStore.setCompactMode(enabled)
+        }
+    }
+
+    fun setConfirmBeforeDelete(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsStore.setConfirmBeforeDelete(enabled)
+        }
+    }
+
+    fun setShowFileDetails(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsStore.setShowFileDetails(enabled)
+        }
+    }
+
+    fun setAutoResumePlayback(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsStore.setAutoResumePlayback(enabled)
+        }
+    }
+
+    fun setKeepScreenOn(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsStore.setKeepScreenOn(enabled)
+        }
+    }
+
+    fun setShowHiddenFiles(showHidden: Boolean) {
+        viewModelScope.launch {
+            prefsStore.setShowHiddenFiles(showHidden)
+            if (_browserState.value.activeSourceType == MediaSourceType.LOCAL_DEVICE_STORAGE) {
+                loadCurrentView(reset = true)
+            }
+        }
+    }
+
+    fun resetAppSettings() {
+        viewModelScope.launch {
+            prefsStore.resetAppSettings()
+            if (_browserState.value.activeSourceType == MediaSourceType.LOCAL_DEVICE_STORAGE) {
+                loadCurrentView(reset = true)
+            }
         }
     }
 

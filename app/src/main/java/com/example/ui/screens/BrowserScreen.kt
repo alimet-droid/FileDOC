@@ -163,6 +163,7 @@ import com.example.data.model.ThumbnailState
 import com.example.data.sources.VaultLocation
 import com.example.data.sources.usb.DirectUsbDeviceUi
 import com.example.data.sources.usb.UsbDiskPartition
+import com.example.ui.i18n.LocalAppStrings
 import com.example.ui.theme.CinemaAmber
 import com.example.ui.theme.CinemaAmberContainer
 import com.example.ui.theme.CloudCyan
@@ -311,9 +312,13 @@ fun BrowserScreen(
     discoveredVaults: List<VaultLocation> = emptyList(),
     vaultStorageTargets: List<VaultStorageTarget> = emptyList(),
     onOpenVault: (VaultLocation) -> Unit = {},
-    onRefreshVaults: () -> Unit = {}
+    onRefreshVaults: () -> Unit = {},
+    confirmBeforeDelete: Boolean = true,
+    showFileDetails: Boolean = true,
+    onOpenSettings: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    val appStrings = LocalAppStrings.current
     val snackbarHostState = remember { SnackbarHostState() }
     var showSortMenu by remember { mutableStateOf(false) }
     var showAccountSheet by remember { mutableStateOf(false) }
@@ -476,13 +481,13 @@ fun BrowserScreen(
                             if (browserState.activeTab == BrowserTab.SOURCES) {
                                 Column {
                                     Text(
-                                        text = stringResource(R.string.nav_sources),
+                                        text = appStrings.navSources,
                                         style = MaterialTheme.typography.titleLarge,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = "Dahili • USB • NAS • WebDAV",
+                                        text = appStrings.sourcesSubtitle,
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
@@ -495,7 +500,7 @@ fun BrowserScreen(
                                     onValueChange = onSearchQueryChange,
                                     placeholder = {
                                         Text(
-                                            text = stringResource(R.string.search_placeholder),
+                                            text = appStrings.actionSearch,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
@@ -516,7 +521,7 @@ fun BrowserScreen(
                                             ) {
                                                 Icon(
                                                     imageVector = Icons.Rounded.Close,
-                                                    contentDescription = stringResource(R.string.search_clear)
+                                                    contentDescription = appStrings.actionClear
                                                 )
                                             }
                                         }
@@ -534,19 +539,19 @@ fun BrowserScreen(
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                    if (!browserState.isLoading && browserState.errorMessage == null) {
+                                    if (showFileDetails && !browserState.isLoading && browserState.errorMessage == null) {
                                         val parts = buildList {
                                             if (browserState.folders.isNotEmpty()) {
-                                                add(stringResource(R.string.folders_count_fmt, browserState.folders.size))
+                                                add("${browserState.folders.size} ${appStrings.sectionFolders}")
                                             }
                                             if (browserState.documents.isNotEmpty()) {
-                                                add(stringResource(R.string.documents_count_fmt, browserState.documents.size))
+                                                add("${browserState.documents.size} ${appStrings.sectionDocuments}")
                                             }
                                             if (browserState.videos.isNotEmpty()) {
-                                                add(stringResource(R.string.videos_count_fmt, browserState.videos.size))
+                                                add("${browserState.videos.size} ${appStrings.sectionVideos}")
                                             }
                                             if (browserState.images.isNotEmpty()) {
-                                                add(stringResource(R.string.images_count_fmt, browserState.images.size))
+                                                add("${browserState.images.size} ${appStrings.sectionImages}")
                                             }
                                         }
                                         if (parts.isNotEmpty()) {
@@ -637,7 +642,7 @@ fun BrowserScreen(
                                         containerColor = ObsidianSurfaceElevated
                                     ) {
                                         SortMenuOption(
-                                            label = stringResource(R.string.sort_modified_desc),
+                                            label = appStrings.sortNewest,
                                             selected = sortOrder == SortOrder.MODIFIED_DESC,
                                             onClick = {
                                                 showSortMenu = false
@@ -645,7 +650,7 @@ fun BrowserScreen(
                                             }
                                         )
                                         SortMenuOption(
-                                            label = stringResource(R.string.sort_name_asc),
+                                            label = appStrings.sortNameAz,
                                             selected = sortOrder == SortOrder.NAME_ASC,
                                             onClick = {
                                                 showSortMenu = false
@@ -653,7 +658,7 @@ fun BrowserScreen(
                                             }
                                         )
                                         SortMenuOption(
-                                            label = stringResource(R.string.sort_size_desc),
+                                            label = appStrings.sortSizeDesc,
                                             selected = sortOrder == SortOrder.SIZE_DESC,
                                             onClick = {
                                                 showSortMenu = false
@@ -661,7 +666,7 @@ fun BrowserScreen(
                                             }
                                         )
                                         SortMenuOption(
-                                            label = stringResource(R.string.sort_type_asc),
+                                            label = appStrings.sortTypeAz,
                                             selected = sortOrder == SortOrder.TYPE_ASC,
                                             onClick = {
                                                 showSortMenu = false
@@ -672,7 +677,7 @@ fun BrowserScreen(
                                         DropdownMenuItem(
                                             text = {
                                                 Text(
-                                                    text = stringResource(R.string.fm_show_hidden_files),
+                                                    text = appStrings.showHiddenFiles,
                                                     color = if (showHiddenFiles) CinemaAmber else MaterialTheme.colorScheme.onSurface
                                                 )
                                             },
@@ -693,12 +698,12 @@ fun BrowserScreen(
                             }
 
                             IconButton(
-                                onClick = { showAccountSheet = true },
+                                onClick = onOpenSettings,
                                 modifier = Modifier.testTag("settings_button")
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Settings,
-                                    contentDescription = stringResource(R.string.action_settings),
+                                    contentDescription = appStrings.actionSettings,
                                     tint = MaterialTheme.colorScheme.onBackground
                                 )
                             }
@@ -715,7 +720,9 @@ fun BrowserScreen(
                             onCut = onCutSelected,
                             onRename = { item -> renamingItem = item },
                             onDelete = {
-                                if (selectedItems.size == 1) {
+                                if (!confirmBeforeDelete) {
+                                    onDeleteSelectedItems()
+                                } else if (selectedItems.size == 1) {
                                     deletingSingleItem = selectedItems.first()
                                 } else if (selectedItems.isNotEmpty()) {
                                     showDeleteMultiConfirm = true
@@ -1102,11 +1109,8 @@ fun BrowserScreen(
                                     if (showFoldersSection) {
                                         item(span = { GridItemSpan(maxLineSpan) }) {
                                             SectionHeaderRow(
-                                                title = stringResource(R.string.section_folders),
-                                                countLabel = stringResource(
-                                                    R.string.folders_count_fmt,
-                                                    browserState.folders.size
-                                                ),
+                                                title = appStrings.sectionFolders,
+                                                countLabel = "${browserState.folders.size}",
                                                 accent = CloudCyan
                                             )
                                         }
@@ -1153,11 +1157,8 @@ fun BrowserScreen(
                                         item(span = { GridItemSpan(maxLineSpan) }) {
                                             Spacer(modifier = Modifier.height(4.dp))
                                             SectionHeaderRow(
-                                                title = stringResource(R.string.section_documents),
-                                                countLabel = stringResource(
-                                                    R.string.documents_count_fmt,
-                                                    browserState.documents.size
-                                                ),
+                                                title = appStrings.sectionDocuments,
+                                                countLabel = "${browserState.documents.size}",
                                                 accent = CinemaAmber
                                             )
                                         }
@@ -1246,11 +1247,8 @@ fun BrowserScreen(
                                         item(span = { GridItemSpan(maxLineSpan) }) {
                                             Spacer(modifier = Modifier.height(4.dp))
                                             SectionHeaderRow(
-                                                title = stringResource(R.string.section_videos),
-                                                countLabel = stringResource(
-                                                    R.string.videos_count_fmt,
-                                                    browserState.videos.size
-                                                ),
+                                                title = appStrings.sectionVideos,
+                                                countLabel = "${browserState.videos.size}",
                                                 accent = CinemaAmber
                                             )
                                         }
@@ -1335,11 +1333,8 @@ fun BrowserScreen(
                                         item(span = { GridItemSpan(maxLineSpan) }) {
                                             Spacer(modifier = Modifier.height(4.dp))
                                             SectionHeaderRow(
-                                                title = stringResource(R.string.section_images),
-                                                countLabel = stringResource(
-                                                    R.string.images_count_fmt,
-                                                    browserState.images.size
-                                                ),
+                                                title = appStrings.sectionImages,
+                                                countLabel = "${browserState.images.size}",
                                                 accent = ReelCoral
                                             )
                                         }
@@ -1636,25 +1631,39 @@ fun BrowserScreen(
     }
 
     deletingDoc?.let { targetDoc ->
-        DeleteConfirmDialog(
-            itemName = targetDoc.name,
-            onDismiss = { deletingDoc = null },
-            onConfirm = {
+        if (!confirmBeforeDelete) {
+            LaunchedEffect(targetDoc.id) {
                 deletingDoc = null
                 onDeleteDocument(targetDoc)
             }
-        )
+        } else {
+            DeleteConfirmDialog(
+                itemName = targetDoc.name,
+                onDismiss = { deletingDoc = null },
+                onConfirm = {
+                    deletingDoc = null
+                    onDeleteDocument(targetDoc)
+                }
+            )
+        }
     }
 
     deletingSingleItem?.let { targetItem ->
-        DeleteConfirmDialog(
-            itemName = targetItem.name,
-            onDismiss = { deletingSingleItem = null },
-            onConfirm = {
+        if (!confirmBeforeDelete) {
+            LaunchedEffect(targetItem) {
                 deletingSingleItem = null
                 onDeleteSingleItem(targetItem)
             }
-        )
+        } else {
+            DeleteConfirmDialog(
+                itemName = targetItem.name,
+                onDismiss = { deletingSingleItem = null },
+                onConfirm = {
+                    deletingSingleItem = null
+                    onDeleteSingleItem(targetItem)
+                }
+            )
+        }
     }
 
     if (showDeleteMultiConfirm) {
@@ -1932,6 +1941,7 @@ private fun DriveNavigationBar(
     onSelectTab: (BrowserTab) -> Unit
 ) {
     val dimens = LocalDriveCineDimens.current
+    val strings = LocalAppStrings.current
     NavigationBar(
         containerColor = ObsidianSurface,
         windowInsets = WindowInsets.navigationBars
@@ -1946,13 +1956,13 @@ private fun DriveNavigationBar(
                     } else {
                         Icons.Outlined.Folder
                     },
-                    contentDescription = stringResource(R.string.nav_folders),
+                    contentDescription = strings.navFolders,
                     modifier = Modifier.size(dimens.navIconSize)
                 )
             },
             label = {
                 Text(
-                    text = stringResource(R.string.nav_folders),
+                    text = strings.navFolders,
                     style = MaterialTheme.typography.labelSmall,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -1977,13 +1987,13 @@ private fun DriveNavigationBar(
                     } else {
                         Icons.Outlined.VideoLibrary
                     },
-                    contentDescription = stringResource(R.string.nav_all_videos),
+                    contentDescription = strings.navVideos,
                     modifier = Modifier.size(dimens.navIconSize)
                 )
             },
             label = {
                 Text(
-                    text = stringResource(R.string.nav_all_videos),
+                    text = strings.navVideos,
                     style = MaterialTheme.typography.labelSmall,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -2008,13 +2018,13 @@ private fun DriveNavigationBar(
                     } else {
                         Icons.Outlined.PhotoLibrary
                     },
-                    contentDescription = stringResource(R.string.nav_all_images),
+                    contentDescription = strings.navImages,
                     modifier = Modifier.size(dimens.navIconSize)
                 )
             },
             label = {
                 Text(
-                    text = stringResource(R.string.nav_all_images),
+                    text = strings.navImages,
                     style = MaterialTheme.typography.labelSmall,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -2039,13 +2049,13 @@ private fun DriveNavigationBar(
                     } else {
                         Icons.Outlined.Dns
                     },
-                    contentDescription = stringResource(R.string.nav_sources),
+                    contentDescription = strings.navSources,
                     modifier = Modifier.size(dimens.navIconSize)
                 )
             },
             label = {
                 Text(
-                    text = stringResource(R.string.nav_sources),
+                    text = strings.navSources,
                     style = MaterialTheme.typography.labelSmall,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -2068,6 +2078,7 @@ private fun DriveNavigationRail(
     activeTab: BrowserTab,
     onSelectTab: (BrowserTab) -> Unit
 ) {
+    val strings = LocalAppStrings.current
     NavigationRail(
         containerColor = ObsidianSurface,
         modifier = Modifier.fillMaxHeight()
@@ -2083,10 +2094,10 @@ private fun DriveNavigationRail(
                     } else {
                         Icons.Outlined.Folder
                     },
-                    contentDescription = stringResource(R.string.nav_folders)
+                    contentDescription = strings.navFolders
                 )
             },
-            label = { Text(stringResource(R.string.nav_folders)) },
+            label = { Text(strings.navFolders) },
             colors = NavigationRailItemDefaults.colors(
                 selectedIconColor = CinemaAmber,
                 selectedTextColor = CinemaAmber,
@@ -2103,10 +2114,10 @@ private fun DriveNavigationRail(
                     } else {
                         Icons.Outlined.VideoLibrary
                     },
-                    contentDescription = stringResource(R.string.nav_all_videos)
+                    contentDescription = strings.navVideos
                 )
             },
-            label = { Text(stringResource(R.string.nav_all_videos)) },
+            label = { Text(strings.navVideos) },
             colors = NavigationRailItemDefaults.colors(
                 selectedIconColor = CinemaAmber,
                 selectedTextColor = CinemaAmber,
@@ -2123,10 +2134,10 @@ private fun DriveNavigationRail(
                     } else {
                         Icons.Outlined.PhotoLibrary
                     },
-                    contentDescription = stringResource(R.string.nav_all_images)
+                    contentDescription = strings.navImages
                 )
             },
-            label = { Text(stringResource(R.string.nav_all_images)) },
+            label = { Text(strings.navImages) },
             colors = NavigationRailItemDefaults.colors(
                 selectedIconColor = CinemaAmber,
                 selectedTextColor = CinemaAmber,
@@ -2144,12 +2155,12 @@ private fun DriveNavigationRail(
                     } else {
                         Icons.Outlined.Dns
                     },
-                    contentDescription = stringResource(R.string.nav_sources)
+                    contentDescription = strings.navSources
                 )
             },
             label = {
                 Text(
-                    text = stringResource(R.string.nav_sources),
+                    text = strings.navSources,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )

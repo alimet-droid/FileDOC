@@ -204,3 +204,35 @@ val DriveCinePhoneTypography = Typography(
         letterSpacing = 0.15.sp
     )
 )
+
+/**
+ * Scales every TextStyle in this Typography by [scale] (clamped safely to 0.80x..1.35x)
+ * while preserving system sp accessibility scaling.
+ */
+fun Typography.scaledBy(scale: Float): Typography {
+    val clamped = scale.coerceIn(0.80f, 1.35f)
+    if (kotlin.math.abs(clamped - 1.0f) < 0.005f) return this
+    return Typography(
+        displayLarge = displayLarge.scaledBy(clamped),
+        displayMedium = displayMedium.scaledBy(clamped),
+        displaySmall = displaySmall.scaledBy(clamped),
+        headlineLarge = headlineLarge.scaledBy(clamped),
+        headlineMedium = headlineMedium.scaledBy(clamped),
+        headlineSmall = headlineSmall.scaledBy(clamped),
+        titleLarge = titleLarge.scaledBy(clamped),
+        titleMedium = titleMedium.scaledBy(clamped),
+        titleSmall = titleSmall.scaledBy(clamped),
+        bodyLarge = bodyLarge.scaledBy(clamped),
+        bodyMedium = bodyMedium.scaledBy(clamped),
+        bodySmall = bodySmall.scaledBy(clamped),
+        labelLarge = labelLarge.scaledBy(clamped),
+        labelMedium = labelMedium.scaledBy(clamped),
+        labelSmall = labelSmall.scaledBy(clamped)
+    )
+}
+
+private fun TextStyle.scaledBy(scale: Float): TextStyle = copy(
+    fontSize = if (fontSize.isSp) (fontSize.value * scale).sp else fontSize,
+    lineHeight = if (lineHeight.isSp) (lineHeight.value * scale).sp else lineHeight
+)
+
